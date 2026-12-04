@@ -225,6 +225,18 @@ function toProductRef(p: z.infer<typeof productRefSchema>): ProductRef {
   };
 }
 
+const entryIdSchema = z.uuid();
+
+/**
+ * List entry id sent by the UI (untrusted form input). Stored ids are UUIDs,
+ * so anything else cannot identify an entry.
+ */
+export function validateEntryId(input: unknown): Result<string> {
+  const parsed = entryIdSchema.safeParse(input);
+  if (!parsed.success) return validationError("entry id", parsed.error);
+  return { ok: true, value: parsed.data };
+}
+
 function validationError(tool: string, error: z.ZodError): Result<never> {
   const issues = error.issues.map((issue) => ({
     path: issue.path.map(String).join("."),
