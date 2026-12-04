@@ -8,7 +8,10 @@ export type ErrorCode =
   | "REQUEST_ID_CONFLICT"
   | "DUPLICATE_ALIAS"
   | "STORAGE_UNAVAILABLE"
-  | "STORAGE_CORRUPT";
+  | "STORAGE_CORRUPT"
+  // UI list changes (SPEC §6.7), not returned by MCP tools:
+  | "ENTRY_NOT_FOUND"
+  | "ENTRY_NOT_OPEN";
 
 export type CoreError = {
   readonly code: ErrorCode;

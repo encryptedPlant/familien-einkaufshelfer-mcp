@@ -3,10 +3,12 @@
 import { addToShoppingList, type AddContext } from "../core/add-to-list";
 import type { Result } from "../core/errors";
 import { saveFavorite, type SaveFavoriteContext } from "../core/favorites";
+import { markEntryBought, removeEntry } from "../core/list-entries";
 import type {
   AddResult,
   AddToShoppingListInput,
   Favorite,
+  ListEntry,
   SaveFavoriteInput,
 } from "../core/types";
 import type { Store } from "./store";
@@ -29,6 +31,39 @@ export function addToShoppingListInStore(
     return result.replayed
       ? { ok: true, value: result }
       : { ok: true, value: result, next };
+  });
+}
+
+/**
+ * Marks one open entry as bought inside one `update` (SPEC §6.7). The entry
+ * is looked up under the lock, so a concurrent change (bought or removed in
+ * the meantime) is reported instead of overwritten; then nothing is written.
+ * Success is only reported after the write has completed.
+ */
+export function markEntryBoughtInStore(
+  store: Store,
+  entryId: string,
+  now: string,
+): Promise<Result<ListEntry>> {
+  return store.update((current) => {
+    const outcome = markEntryBought(current, entryId, now);
+    if (!outcome.ok) return outcome;
+    return { ok: true, value: outcome.value.entry, next: outcome.value.store };
+  });
+}
+
+/**
+ * Deletes one open entry permanently inside one `update` (SPEC §6.7, A7).
+ * Same rules as `markEntryBoughtInStore`; returns the removed entry.
+ */
+export function removeEntryFromStore(
+  store: Store,
+  entryId: string,
+): Promise<Result<ListEntry>> {
+  return store.update((current) => {
+    const outcome = removeEntry(current, entryId);
+    if (!outcome.ok) return outcome;
+    return { ok: true, value: outcome.value.entry, next: outcome.value.store };
   });
 }
 
