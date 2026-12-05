@@ -1,0 +1,355 @@
+/* Shopping page styles: calm colours, clear contrast, large touch targets.
+   No component library; system fonts only. */
+
+:root {
+  color-scheme: light;
+  --bg: #f6f5f1;
+  --surface: #ffffff;
+  --text: #1d2125;
+  --muted: #545b63; /* 7:1 on white */
+  --line: #dcd9d1;
+  --accent: #1f6a43; /* "Gekauft" */
+  --accent-strong: #17533a;
+  --accent-soft: #e7f2ec;
+  --danger: #a1261f;
+  --danger-soft: #fbeceb;
+  --focus: #1a4fb5;
+  --radius: 12px;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family:
+    system-ui,
+    -apple-system,
+    "Segoe UI",
+    Roboto,
+    "Helvetica Neue",
+    Arial,
+    sans-serif;
+  font-size: 1.0625rem;
+  line-height: 1.5;
+}
+
+h1,
+h2,
+p {
+  margin: 0;
+}
+
+a {
+  color: var(--focus);
+}
+
+:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* Layout */
+
+.page {
+  max-width: 68rem;
+  margin: 0 auto;
+  padding: 1.5rem 1rem 3rem;
+}
+
+.page-head {
+  margin-bottom: 1.5rem;
+}
+
+.eyebrow {
+  color: var(--muted);
+  font-size: 0.9375rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+h1 {
+  font-size: clamp(1.75rem, 5vw, 2.25rem);
+  line-height: 1.2;
+}
+
+.layout {
+  display: grid;
+  gap: 1.5rem;
+  align-items: start;
+}
+
+@media (min-width: 52rem) {
+  .layout {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  }
+}
+
+.panel {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 1.25rem;
+}
+
+.panel-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+h2 {
+  font-size: 1.375rem;
+  line-height: 1.3;
+}
+
+.count {
+  color: var(--muted);
+  font-size: 0.9375rem;
+  white-space: nowrap;
+}
+
+.hint {
+  color: var(--muted);
+  font-size: 0.9375rem;
+  margin-top: 0.25rem;
+}
+
+/* Status messages (list level) */
+
+.notice {
+  margin-top: 1rem;
+  padding: 0.75rem 1rem;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  border-left: 4px solid var(--accent);
+}
+
+.notice-empty {
+  display: none;
+}
+
+/* Shopping list entries */
+
+.entries,
+.favorites {
+  list-style: none;
+  margin: 1rem 0 0;
+  padding: 0;
+}
+
+.entry {
+  padding: 1rem 0;
+  border-top: 1px solid var(--line);
+}
+
+.entry:first-child {
+  border-top: 0;
+}
+
+.entry-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.25rem 1rem;
+}
+
+.entry-name {
+  font-size: 1.1875rem;
+  font-weight: 600;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.entry-qty {
+  /* stays right-aligned, also when a long name pushes it to its own line */
+  margin-left: auto;
+  font-weight: 600;
+  white-space: nowrap;
+  padding: 0.125rem 0.625rem;
+  border-radius: 999px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+}
+
+.entry-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+  margin-top: 0.25rem;
+  color: var(--muted);
+  font-size: 0.9375rem;
+  overflow-wrap: anywhere;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-top: 0.75rem;
+}
+
+.confirm {
+  margin-top: 0.75rem;
+  padding: 0.75rem;
+  border-radius: 8px;
+  background: var(--danger-soft);
+}
+
+.confirm-text {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.confirm .actions {
+  margin-top: 0.5rem;
+}
+
+.entry-progress:empty {
+  display: none;
+}
+
+.entry-progress {
+  margin-top: 0.5rem;
+  color: var(--muted);
+  font-size: 0.9375rem;
+}
+
+.entry-error {
+  margin-top: 0.5rem;
+  padding: 0.5rem 0.75rem;
+  border-radius: 8px;
+  background: var(--danger-soft);
+  color: var(--danger);
+  border-left: 4px solid var(--danger);
+}
+
+/* Buttons */
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 2.75rem;
+  min-width: 2.75rem;
+  padding: 0.5rem 1.125rem;
+  border-radius: 8px;
+  border: 2px solid transparent;
+  font: inherit;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.button-primary {
+  background: var(--accent);
+  color: #fff;
+}
+
+.button-primary:hover {
+  background: var(--accent-strong);
+}
+
+.button-quiet {
+  background: var(--surface);
+  color: var(--text);
+  border-color: var(--line);
+}
+
+.button-quiet:hover {
+  border-color: var(--muted);
+}
+
+.button-danger {
+  background: var(--danger);
+  color: #fff;
+}
+
+.button[aria-disabled="true"] {
+  opacity: 0.6;
+  cursor: progress;
+}
+
+/* Empty and error states */
+
+.empty {
+  margin-top: 1rem;
+  padding: 1.25rem;
+  border-radius: 8px;
+  border: 1px dashed var(--line);
+  color: var(--muted);
+}
+
+.empty-title {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.panel-error {
+  border-color: var(--danger);
+  border-left-width: 6px;
+}
+
+.panel-error > * + * {
+  margin-top: 0.75rem;
+}
+
+.error-title {
+  font-weight: 600;
+  color: var(--danger);
+}
+
+.loading {
+  color: var(--muted);
+}
+
+/* Favourites */
+
+.favorite {
+  padding: 0.75rem 0;
+  border-top: 1px solid var(--line);
+}
+
+.favorite:first-child {
+  border-top: 0;
+}
+
+.favorite-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.favorite-meta,
+.favorite-aliases {
+  color: var(--muted);
+  font-size: 0.9375rem;
+  overflow-wrap: anywhere;
+}
+
+.favorite-aliases .label {
+  font-weight: 600;
+}

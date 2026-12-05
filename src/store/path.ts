@@ -30,11 +30,15 @@ export function projectRoot(): string {
  * `EINKAUFSHELFER_DATA_FILE` (a relative value is resolved against the
  * project root; an empty value counts as unset). Independent of the
  * working directory.
+ *
+ * `root` defaults to the location-based `projectRoot()` (MCP server, seed).
+ * The UI passes its own verified root instead, because Next.js bundles this
+ * module and the bundle's location is not the project root (SPEC A8).
  */
 export function resolveStorePath(
   env: Readonly<Record<string, string | undefined>> = process.env,
+  root: string = projectRoot(),
 ): string {
-  const root = projectRoot();
   const override = env.EINKAUFSHELFER_DATA_FILE?.trim();
   if (override) return resolve(root, override);
   return join(root, "data", "store.json");
