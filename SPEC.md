@@ -130,7 +130,7 @@ No substring or fuzzy matching. The server never picks one of several candidates
   - The **project root** is the directory that contains this project's `package.json`. It is determined from the code's location, not from the working directory.
   - Default path: `<project root>/data/store.json` (git-ignored).
   - The env variable `EINKAUFSHELFER_DATA_FILE` overrides the default. A relative value is also resolved against the project root.
-  - The MCP server logs the absolute path on start-up to stderr (stdout carries the protocol).
+  - The MCP server logs the absolute path on start-up to stderr (stdout carries the protocol). The UI logs its absolute path to stderr once when the Next.js server starts (`instrumentation.ts`), not per request, so both can be compared.
 - **Interface:** storage is accessed through an interface (`read()`, `update(fn)`), so another adapter can be added later without changing the core.
 - **Writing:** `update(fn)` runs read → modify → write under an exclusive **cross-process** file lock, because the MCP server and the UI are separate processes. The new content goes to a temp file in the same directory and is then renamed over the store file. Lock acquisition is retried for at most 5 s, then fails.
 - **Rename on Windows:** another application may briefly hold the file open.
@@ -158,6 +158,8 @@ Tool errors are returned as MCP tool results with `isError: true` and a JSON bod
 | `STORAGE_UNAVAILABLE` | Lock timeout, missing permissions or other I/O failure |
 | `STORAGE_CORRUPT` | Store file content is invalid (JSON, schema, version) |
 | `INTERNAL_ERROR` | Unexpected internal exception in the server |
+| `ENTRY_NOT_FOUND` | UI only (§6.7): the list entry no longer exists |
+| `ENTRY_NOT_OPEN` | UI only (§6.7): the list entry is already bought |
 
 `INTERNAL_ERROR` never claims success; technical details are only logged to stderr, never returned to the client. It does not guarantee that nothing was changed: an unexpected exception may occur after a write has already completed. Expected failures always use the codes above.
 
@@ -255,13 +257,20 @@ Input: `ProductRef` with required `category` and optional `aliases`.
 - **AC-S3** Duplicate names are allowed.
 - **AC-S4** A whitespace-only name, category or alias → `VALIDATION_ERROR`.
 
-### 6.7 UI (phase 3) – outline
+### 6.7 UI (phase 3)
 
-- **AC-U1** The shopping list page shows open entries with name and quantity, reading the store on every request.
-- **AC-U2** "Gekauft" sets status `bought` and `boughtAt`; the entry disappears from the open list.
-- **AC-U3** "Entfernen" deletes the entry.
-- **AC-U4** Favourites are listed read-only.
-- UI writes use the same storage `update(fn)` and the same path function as the MCP server.
+One German page ("Unsere Einkaufsliste"): the open list as the main area, the saved favourites as a separate second area. Rendered on the server in the Node.js runtime at request time (no static prerendering, no data cache); changes are Server Actions in the same runtime. No live updates: changes by the MCP server become visible on the next page load; after a UI change the page data is refreshed.
+
+- **AC-U1** The shopping list page shows open entries with name and quantity (as sales packs, "2 Packungen"), plus category and dm product link where stored, reading the store on every request. Nothing that is not stored (links, prices, availability) is shown.
+- **AC-U2** "Gekauft" sets status `bought` and `boughtAt` (current time) on that entry; the entry disappears from the open list and stays stored.
+- **AC-U3** "Entfernen" deletes only that entry permanently, after an inline confirmation (confirm / cancel; no browser dialog). Cancel changes nothing.
+- **AC-U4** Favourites are listed read-only with name, category and aliases.
+- **AC-U5** Changes address the entry by its id (never by name) and run completely inside one `update(fn)`; favourites, other entries and `processedRequests` are kept.
+- **AC-U6** Only open entries can be changed. An entry that was removed in the meantime → `ENTRY_NOT_FOUND`; one that was bought in the meantime → `ENTRY_NOT_OPEN` (its `boughtAt` is kept; a bought entry is never deleted). Nothing is written in either case, and the UI says so ("nothing was changed") instead of reporting success, then shows the current list. Retrying a change is therefore safe.
+- **AC-U7** A change is shown as successful only after the write is confirmed. While it runs, the entry shows its progress and ignores further activation. Errors are shown at the entry, which keeps its buttons for another try. Status and error messages are live regions.
+- **AC-U8** A missing store file is shown as "no list saved yet"; an unreadable or invalid store, or an unresolvable store path, is shown as a load error that never looks like an empty list. The UI shows no file paths and no technical details (they are logged to stderr).
+- **AC-U9** The UI uses the same path function and the same storage `update(fn)` as the MCP server; in the built project it resolves the same absolute path as the MCP server for the default and for a relative `EINKAUFSHELFER_DATA_FILE` (A8). The build does not read the store.
+- **AC-U10** Development, production and test servers listen on 127.0.0.1 only. Every request (pages, Server Action POSTs, static files) whose `Host` hostname is not `127.0.0.1`, `localhost` or `[::1]` (any port, case-insensitive) is refused by `proxy.ts` with 403 and a short German text without details; a missing, empty or malformed `Host` is refused as well. This covers DNS rebinding, where `Origin` and `Host` both carry the attacker's domain and Next.js's own Server Action check (`Origin` must match `Host`) would pass. Not covered: there is no authentication, so any local program or user on the same computer can read and change the list; a request with a loopback `Host` from another local origin is only limited by Next.js's `Origin` check.
 
 ## 7. Assumptions
 
@@ -272,7 +281,7 @@ Input: `ProductRef` with required `category` and optional `aliases`.
 - **A5** Processed `requestId`s are kept indefinitely in v1. The expected volume is small for a single family.
 - **A6** If two favourites share a dm identifier, they count as the same product and merge on the list. `save_favorite` does not reject this.
 - **A7** "Remove" in the UI deletes the entry permanently. "Bought" keeps it.
-- **A8** Next.js may bundle the code, so the location-based project-root lookup could be unreliable there. In that case the UI determines the project root from its own start-up directory, which Next.js requires to be the project root. AC-ST4 covers the MCP side.
+- **A8** Next.js bundles the code, so the location-based project-root lookup is not relied on in the UI. Observed with Next.js 16.4.6 (Turbopack): `import.meta.url` is rewritten to a path computed relative to the build output, and `.next/` contains its own `package.json`, so the result depends on undocumented bundler behaviour. The UI therefore passes its start-up directory as the root to the shared path function (`resolveStorePath(env, root)`); `next dev`/`next start` (and `npm run …`) run in the project root. The UI checks that this directory holds this project's `package.json` and otherwise refuses to resolve a path (shown as a setup error). AC-ST4 covers the MCP side; Vitest and a Playwright test against the built project cover the UI side (default and relative path compared with the MCP server's logged path).
 - **A9** Cross-process lock: `proper-lockfile`, lock directory `<store file>.lock` next to the store. The holder refreshes the lock's mtime, nominally every 1 s; a lock whose mtime is older than 4 s (stale time) counts as abandoned and is taken over by the next process that tries to lock. An actively refreshed lock is never taken over, however long others wait; they fail after 5 s with `STORAGE_UNAVAILABLE`. After a crash, writes work again once the left-behind lock is older than 4 s. Limits: detection relies on the lock's mtime and on the holder's event loop. A holder that is suspended or blocked for longer than the stale time can lose its lock. The loss is only noticed at the holder's next refresh attempt that actually runs. Nominally that is about 1 s later, but a paused process or a blocked event loop can delay it further, so detection within a fixed time is not guaranteed. The holder checks the known lock state before writing and immediately before every rename attempt, including retries; once the loss is known it starts no further rename, removes its own temp file (best effort), returns `STORAGE_UNAVAILABLE` and leaves the store file and the now foreign lock untouched. A rename that has already started, or that starts before the loss is noticed, cannot be undone, so this is no complete protection against arbitrary process pauses. Only processes on the same machine and local file system are supported (no network shares), and programs that edit the file without taking the lock are not prevented from doing so.
 - **A10** Temp files are named `.<store file name>.<pid>.<uuid>.tmp`, live in the store directory and are flushed to disk before the rename. A temp file left behind by a crash is not removed automatically. A new state is validated against the store schema before it is written; invalid content is refused with `STORAGE_CORRUPT` and nothing is written. An empty `EINKAUFSHELFER_DATA_FILE` counts as unset.
 - **A11** The store file is checked strictly: unknown fields, untrimmed text, non-normalised dm URLs, IDs that are not UUIDs, timestamps that are not UTC, `boughtAt` without status `bought` (or the reverse), and duplicate favourite IDs, entry IDs, aliases (after normalisation) or `requestId`s make it `STORAGE_CORRUPT`. List entries may refer to favourites that no longer exist.
