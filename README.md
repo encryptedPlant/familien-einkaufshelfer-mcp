@@ -82,7 +82,8 @@ npm test            # Vitest: core, store, MCP and UI logic
 npm run test:e2e    # Playwright against the production build with a temp store
 ```
 
-- **367 Vitest tests** and **9 Playwright tests**, written before the implementation and seen failing first.
+- **396 Vitest tests** and **13 Playwright tests**. In phases 1–2 the tests were written before the implementation and seen failing first; the phase 3 UI tests were written together with the code and checked with deliberately broken variants.
+- The Playwright tests run against the **production build** with a temp store that the **real MCP server process** also uses: an item added through MCP shows up in the UI and is marked as bought there.
 - Concurrency and crash cases run in **real separate OS processes** (two writers, a killed lock holder, a replay after restart).
 - The MCP tests start the **real server process** through the official SDK client.
 - **Deliberately broken variants** of the code (e.g. merging into bought entries, hash ignoring order) were used to check that the tests actually catch bugs.
@@ -100,7 +101,7 @@ This project is also an experiment in agentic development:
 
 ## Status & next steps
 
-Phases 1–3 are done: core logic, JSON store, MCP server with five tools, dm integration via the client, and the shopping UI. Next: CI with ESLint, suggestions for items that run out soon, and an MCP tool for marking items as bought.
+Phases 1–3 are done: core logic, JSON store, MCP server with five tools, dm integration via the client, and the shopping UI. Not yet done: a manual run with Claude Code and the UI on the same store. Next: CI with ESLint, suggestions for items that run out soon, and an MCP tool for marking items as bought, e.g. from a receipt photo or PDF invoice.
 
 ## Disclaimer
 
