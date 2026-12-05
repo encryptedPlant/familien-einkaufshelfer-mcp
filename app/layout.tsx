@@ -1,9 +1,10 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
+import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Familien-Einkaufshelfer",
-  description: "Favoriten und Einkaufsliste der Familie",
+  title: "Unsere Einkaufsliste – Familien-Einkaufshelfer",
+  description: "Einkaufsliste und Favoriten der Familie",
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
