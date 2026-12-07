@@ -11,6 +11,8 @@ Phase 2 is merged into `main`: `get_favorites` and `save_favorite` are implement
 
 Phase 3: the first usable shopping UI (Next.js, German) on the shared store – open list with "Gekauft" and "Entfernen", favourites read-only – tested with Vitest and with Playwright against the production build, including an item added through the real MCP server. Not done: a manual run with Claude and the UI together (see [below](#manual-end-to-end-check-with-dm-and-ui)).
 
+Processed request records are retained for 30 days and at most 500 (SPEC §4.5); older ones are removed with the next successful new request.
+
 Done and verified:
 
 - [x] Tooling installed and configured: TypeScript (`strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`), Zod, Prettier, Vitest, MCP TypeScript SDK. `npm run typecheck` and `npm run format:check` pass.
@@ -65,6 +67,14 @@ Done and verified:
   - an invalid store (when reading, and when a new state is refused before writing) returns a generic `STORAGE_CORRUPT` message without `details`: schema messages can quote store content such as aliases or values; the full schema errors are logged to stderr only. Regression tests put a confidential marker into invalid store content and check that it appears neither in `message` nor in `details` and that the file stays unchanged
 
   The dispatch flaw was reproduced with a script before the fix. The new tests were written together with the fixes and were not run against the old code.
+
+- [x] Retention of processed requests (SPEC §4.5, A5, AC-A16–AC-A20), covered by 13 further Vitest tests (409 in total; Playwright not re-run):
+  - `addToShoppingList` (pure, uses `context.now`): records whose `processedAt` lies more than 30 days before `now` are disregarded before the `requestId` lookup, so an expired `requestId` is processed as a new request (no replay, no `REQUEST_ID_CONFLICT`); records in the future are not expired; timestamps are compared with `Date.parse`, not as strings
+  - a successful new request stores the new record plus the 499 newest other unexpired records (by `processedAt`; equal timestamps: later in the array counts as newer) in their previous order; replays and errors return no new state, so the store file is not written. Constants `PROCESSED_REQUEST_MAX_AGE_MS` and `MAX_PROCESSED_REQUESTS` in `src/core/add-to-list.ts`
+  - tests: exactly 30 days kept / 30 days + 1 ms dropped, future records, different fractional-second precision (expiry and limit), replay exactly 30 days later, same `requestId` after expiry with the same and with different items, limit with scrambled order, equal timestamps and 500 future records, a `requestId` displaced by the limit processed again, replay and errors leaving `processedRequests` unchanged (core, deep-frozen store and input) and the store file byte-for-byte unchanged (JSON store)
+  - the `add_to_shopping_list` description and its `INTERNAL_ERROR` message now state the retention; the two existing tests that check these texts were extended
+
+  The 11 new tests for missing behaviour and the 2 extended description tests failed before the implementation (assertion failures, no setup errors); 2 new core tests (replay exactly 30 days later; replay and errors unchanged) passed before, as regression guards. 8 deliberately broken variants (string comparison for expiry and for the limit, `>=` at the boundary, `Math.abs` for future records, lookup before filtering, earlier record winning a tie, 500 others plus the new one, replay returning the pruned list) each made the corresponding tests fail.
 
 - [x] Shopping UI (phase 3, SPEC §6.7), covered by 77 further Vitest tests (396 in total) and 13 Playwright tests against the production build:
   - one page "Unsere Einkaufsliste": open entries (name, quantity as sales packs, category and dm link where stored) as the main area, favourites (name, category, aliases) as a separate area; calm colours, large buttons (at least 44 px), visible keyboard focus, no component library
@@ -141,7 +151,7 @@ Automated tests use fixed, fictional sample data and never call dm's live server
 | "Toothpaste" with two matching favourites | `ambiguous` with both candidates | core unit test (AC-R3) |
 | Unknown product | `unknown` | core unit test (AC-R5) |
 | Item already on the list, new request | Quantity merged | core unit test (AC-A2) |
-| Same request retried (same `requestId`) | List unchanged | core unit test (AC-A8); replay in a new process (AC-ST2) |
+| Same request retried (same `requestId`) | List unchanged while the request record is retained; processed as new after 30 days or once displaced by the 500-record limit | core unit tests (AC-A8, AC-A16–AC-A20); replay in a new process (AC-ST2) |
 | Storage unavailable / write fails | Clear error, no success message | storage tests (AC-A14, AC-ST6, AC-ST7); corrupt store through MCP (AC-A15, AC-L4) |
 | UI: add and display | Items appear with correct quantities | Playwright flow A (added through the real MCP server, visible after reload) |
 | UI: mark as bought | Item disappears from the open list | Playwright flow A; Vitest (store keeps it as `bought`) |

@@ -1,6 +1,6 @@
 # Familien-Einkaufshelfer (MCP)
 
-An MCP server and a small local web UI that turn everyday shopping requests in a chat with Claude into a clean family shopping list: requested items are matched to saved favourites, ambiguities are reported instead of guessed, and repeated requests never create duplicates.
+An MCP server and a small local web UI that turn everyday shopping requests in a chat with Claude into a clean family shopping list: requested items are matched to saved favourites, ambiguities are reported instead of guessed, and technical retries are recognised while their request records are retained.
 
 ![Shopping list UI with fictional sample data](docs/assets/ui.png)
 
@@ -16,8 +16,8 @@ An MCP server and a small local web UI that turn everyday shopping requests in a
 You:    We need two packs of the usual wet wipes – and toothpaste.
 Claude: → resolve_items([{ term: "usual wet wipes", quantity: 2 }, { term: "toothpaste", quantity: 1 }])
         ← wet wipes: resolved · toothpaste: ambiguous (2 favourites)
-Claude: I added the wet wipes (2×). Which toothpaste – the mint one or the sensitive one?
-You:    Sensitive.
+Claude: I added the wet wipes (2×). Which toothpaste – the mint one or the herbal one?
+You:    Herbal.
 Claude: → add_to_shopping_list({ requestId, items: [...] })
         ← added; wet wipes already on the list → quantity increased instead of a second entry
 ```
@@ -40,7 +40,7 @@ The two MCP servers are combined **by the client**: Claude searches at dm and pa
 | Tool | Purpose |
 |---|---|
 | `resolve_items` | Maps terms to favourites: `resolved`, `ambiguous` (with candidates) or `unknown`. Read-only. |
-| `add_to_shopping_list` | Adds favourites or dm products; merges quantities; idempotent per `requestId`. |
+| `add_to_shopping_list` | Adds favourites or dm products; merges quantities; idempotent per `requestId` while the request record is retained. |
 | `get_shopping_list` | Open entries, oldest first. Read-only. |
 | `get_favorites` | Saved favourites with aliases and dm identifiers. Read-only. |
 | `save_favorite` | Saves a new favourite; aliases must be unique. |
@@ -49,8 +49,8 @@ The two MCP servers are combined **by the client**: Claude searches at dm and pa
 
 1. **Language in the client, rules in the server.** The LLM handles free-form language; everything that must be correct (matching, merging, duplicates) is deterministic, pure TypeScript and covered by unit tests.
 2. **Ask instead of guess.** `resolve_items` never picks at random. An ambiguous term returns all candidates, and the tool descriptions tell the client to ask back.
-3. **Idempotent writes.** Every `add_to_shopping_list` call carries a `requestId`. A retry with the same payload returns the stored result (`replayed: true`); the same ID with a different payload is rejected (SHA-256 hash over the canonical payload). Network retries can never double an item.
-4. **One JSON file, two processes.** The MCP server and the UI are separate processes sharing one store. Every change runs read → modify → write under an exclusive cross-process lock and replaces the file via temp file + rename, so concurrent writes cannot overwrite each other. Deliberate trade-off: no database, single machine only.
+3. **Idempotent writes.** Every `add_to_shopping_list` call carries a `requestId`. A retry with the same payload returns the stored result (`replayed: true`); the same ID with a different payload is rejected (SHA-256 hash over the canonical payload). Retries do not add items again while the request record is retained: up to 30 days, subject to the 500-record limit. A later retry with the same `requestId` is processed as a new request and can increase the quantity again. Technical retries happen within seconds, so older records are removed with the next new request. This bounds the processed-request history; shopping entries and purchase history are unaffected.
+4. **One JSON file, two processes.** The MCP server and the UI are separate processes sharing one store. Every change runs read → modify → write under an exclusive cross-process lock and replaces the file via temp file + rename, so concurrent writes cannot overwrite each other. Deliberate trade-off: no database, single machine only – one family on one computer needs no extra service, and a JSON file is easy to inspect and back up. With several devices or users, a SQLite adapter behind the same `Store` interface (`read`, `update(fn)`) would be a possible alternative.
 5. **No API layer for the UI.** The UI is rendered on the server and changes data through Next.js Server Actions using the same store logic as the MCP server. It only listens on `127.0.0.1`.
 
 ## Security
@@ -82,7 +82,7 @@ npm test            # Vitest: core, store, MCP and UI logic
 npm run test:e2e    # Playwright against the production build with a temp store
 ```
 
-- **396 Vitest tests** and **13 Playwright tests**. In phases 1–2 the tests were written before the implementation and seen failing first; the phase 3 UI tests were written together with the code and checked with deliberately broken variants.
+- **409 Vitest tests** and **13 Playwright tests**. In phases 1–2 and for the retention of processed requests the tests were written before the implementation and seen failing first; the phase 3 UI tests were written together with the code and checked with deliberately broken variants.
 - The Playwright tests run against the **production build** with a temp store that the **real MCP server process** also uses: an item added through MCP shows up in the UI and is marked as bought there.
 - Concurrency and crash cases run in **real separate OS processes** (two writers, a killed lock holder, a replay after restart).
 - The MCP tests start the **real server process** through the official SDK client.
@@ -101,7 +101,7 @@ This project is also an experiment in agentic development:
 
 ## Status & next steps
 
-Phases 1–3 are done: core logic, JSON store, MCP server with five tools, dm integration via the client, and the shopping UI. Not yet done: a manual run with Claude Code and the UI on the same store. Next: CI with ESLint, suggestions for items that run out soon, and an MCP tool for marking items as bought, e.g. from a receipt photo or PDF invoice.
+Phases 1–3 are done: core logic, JSON store, MCP server with five tools, dm integration via the client, and the shopping UI. Processed request records are limited to 30 days and at most 500 (SPEC §4.5). This bounds the processed-request history; shopping entries and purchase history are unaffected. Not yet done: a manual run with Claude Code and the UI on the same store. Next: CI with ESLint, suggestions for items that run out soon, and an MCP tool for marking items as bought, e.g. from a receipt photo or PDF invoice.
 
 ## Disclaimer
 

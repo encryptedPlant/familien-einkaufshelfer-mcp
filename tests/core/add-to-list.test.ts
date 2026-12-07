@@ -10,6 +10,7 @@ import type {
   AddToShoppingListInput,
   Favorite,
   ListEntry,
+  ProcessedRequest,
   StoreFile,
 } from "../../src/core/types";
 import { validateAddToShoppingListInput } from "../../src/core/validation";
@@ -735,5 +736,308 @@ describe("addToShoppingList – idempotency (SPEC §4.5)", () => {
     const { outcome, store } = firstRequest();
     expect(store.processedRequests[0]?.result).toEqual(outcome.result);
     expect(outcome.result.replayed).toBe(false);
+  });
+});
+
+describe("addToShoppingList – retention of processed requests (SPEC §4.5)", () => {
+  // The rule's values are spelled out here on purpose instead of importing the
+  // constants, so a changed limit makes these tests fail.
+  const DAY_MS = 24 * 60 * 60 * 1000;
+  const MAX_AGE_MS = 30 * DAY_MS;
+  const LIMIT = 500;
+  const NOW = "2026-03-10T12:00:00.000Z";
+  const UNKNOWN_FAVORITE = "0b1f6a52-3c4d-4e8f-9a01-ffffffffffff";
+
+  /** ISO timestamp `ms` milliseconds after `from` (negative: before). */
+  function shifted(ms: number, from = NOW): string {
+    return new Date(Date.parse(from) + ms).toISOString();
+  }
+
+  /** Stored record of an unrelated earlier request. */
+  function record(requestId: string, processedAt: string): ProcessedRequest {
+    return {
+      requestId,
+      payloadHash: "a".repeat(64),
+      result: {
+        requestId,
+        replayed: false,
+        entries: [
+          {
+            entryId: `entry-of-${requestId}`,
+            name: dishSoap.name,
+            quantity: 1,
+            action: "created",
+          },
+        ],
+      },
+      processedAt,
+    };
+  }
+
+  function ids(store: StoreFile): string[] {
+    return store.processedRequests.map((r) => r.requestId);
+  }
+
+  function newRequest(): AddToShoppingListInput {
+    return request("req-new", [{ favoriteId: toothpasteMint.id, quantity: 1 }]);
+  }
+
+  /** A successful request "req-1" (2 × wet wipes) processed at `at`. */
+  function firstRequestAt(at: string) {
+    const input = request("req-1", [{ favoriteId: wetWipes.id, quantity: 2 }]);
+    const outcome = ok(run(makeStore(), input, context(at, "first")));
+    return { input, outcome, store: deepFreeze(outcome.store) };
+  }
+
+  test("AC-A16: on a new request, a record exactly 30 days old is kept and an older one is dropped", () => {
+    const store = makeStore({
+      processedRequests: [
+        record("req-older", shifted(-MAX_AGE_MS - 1)),
+        record("req-exactly-30-days", shifted(-MAX_AGE_MS)),
+        record("req-recent", shifted(-DAY_MS)),
+      ],
+    });
+    const { store: next, result } = ok(run(store, newRequest(), context(NOW)));
+
+    expect(result.replayed).toBe(false);
+    expect(ids(next)).toEqual(["req-exactly-30-days", "req-recent", "req-new"]);
+    expect(next.processedRequests.at(-1)?.processedAt).toBe(NOW);
+  });
+
+  test("AC-A16: a record with processedAt in the future relative to now is not expired", () => {
+    const store = makeStore({
+      processedRequests: [
+        record("req-future", shifted(MAX_AGE_MS + DAY_MS)),
+        record("req-older", shifted(-MAX_AGE_MS - 1)),
+      ],
+    });
+    const { store: next } = ok(run(store, newRequest(), context(NOW)));
+    expect(ids(next)).toEqual(["req-future", "req-new"]);
+  });
+
+  test("AC-A16: processedAt is compared as a point in time, not as a string", () => {
+    // Same second, different precision: "…:00Z" is 500 ms before "…:00.500Z",
+    // although it sorts after it as a string.
+    const now = "2026-03-10T12:00:00.500Z";
+    const cutoff = shifted(-MAX_AGE_MS, now); // 2026-02-08T12:00:00.500Z
+    const store = makeStore({
+      processedRequests: [
+        record("req-just-expired", "2026-02-08T12:00:00Z"),
+        record("req-at-cutoff", cutoff),
+      ],
+    });
+    const { store: next } = ok(run(store, newRequest(), context(now)));
+    expect(ids(next)).toEqual(["req-at-cutoff", "req-new"]);
+  });
+
+  test("AC-A17: a retry exactly 30 days after the request is still a replay and changes nothing", () => {
+    const { input, outcome, store } = firstRequestAt(T1);
+    const replay = ok(
+      run(store, input, context(shifted(MAX_AGE_MS, T1), "unused")),
+    );
+    expect(replay.result).toEqual({ ...outcome.result, replayed: true });
+    expect(replay.store).toEqual(store);
+  });
+
+  test("AC-A18: the same requestId and items more than 30 days later are processed as a new request", () => {
+    const { input, store } = firstRequestAt(T1);
+    const later = shifted(MAX_AGE_MS + 1, T1);
+    const { store: next, result } = ok(
+      run(store, input, context(later, "second")),
+    );
+
+    expect(result).toEqual({
+      requestId: "req-1",
+      replayed: false,
+      entries: [
+        {
+          entryId: "first-1",
+          name: wetWipes.name,
+          quantity: 4,
+          action: "merged",
+        },
+      ],
+    });
+    expect(next.list).toHaveLength(1);
+    // The expired record is replaced, not duplicated.
+    expect(next.processedRequests).toEqual([
+      {
+        requestId: "req-1",
+        payloadHash: payloadHash(input.items),
+        result,
+        processedAt: later,
+      },
+    ]);
+  });
+
+  test("AC-A18: after expiry, the same requestId with different items is no REQUEST_ID_CONFLICT", () => {
+    const { store } = firstRequestAt(T1);
+    const other = request("req-1", [{ favoriteId: dishSoap.id, quantity: 1 }]);
+    const { store: next, result } = ok(
+      run(store, other, context(shifted(MAX_AGE_MS + 1, T1), "second")),
+    );
+
+    expect(result).toEqual({
+      requestId: "req-1",
+      replayed: false,
+      entries: [
+        {
+          entryId: "second-1",
+          name: dishSoap.name,
+          quantity: 1,
+          action: "created",
+        },
+      ],
+    });
+    expect(ids(next)).toEqual(["req-1"]);
+  });
+
+  test("AC-A19: at the limit, the new record and the 499 newest others are kept in their previous order", () => {
+    // Scrambled time order: record i is ((i * 7) % 500 + 1) minutes old.
+    const existing = Array.from({ length: LIMIT }, (_, i) =>
+      record(`req-${i}`, shifted(-(((i * 7) % LIMIT) + 1) * 60_000)),
+    );
+    const oldest = existing.find(
+      (r) => r.processedAt === shifted(-LIMIT * 60_000),
+    );
+    expect(oldest).toBeDefined();
+
+    const { store: next } = ok(
+      run(
+        makeStore({ processedRequests: existing }),
+        newRequest(),
+        context(NOW),
+      ),
+    );
+
+    expect(next.processedRequests).toHaveLength(LIMIT);
+    expect(ids(next)).toEqual([
+      ...existing.filter((r) => r !== oldest).map((r) => r.requestId),
+      "req-new",
+    ]);
+  });
+
+  test("AC-A19: equal timestamps at the limit keep the new record and drop the earliest record in the array", () => {
+    const existing = Array.from({ length: LIMIT }, (_, i) =>
+      record(`req-${i}`, NOW),
+    );
+    const { store: next } = ok(
+      run(
+        makeStore({ processedRequests: existing }),
+        newRequest(),
+        context(NOW),
+      ),
+    );
+    expect(ids(next)).toEqual([
+      ...existing.slice(1).map((r) => r.requestId),
+      "req-new",
+    ]);
+  });
+
+  test("AC-A19: the new record is kept even if all 500 others have processedAt in the future", () => {
+    const existing = Array.from({ length: LIMIT }, (_, i) =>
+      record(`req-${i}`, shifted((i + 1) * 60_000)),
+    );
+    const { store: next } = ok(
+      run(
+        makeStore({ processedRequests: existing }),
+        newRequest(),
+        context(NOW),
+      ),
+    );
+    expect(next.processedRequests).toHaveLength(LIMIT);
+    expect(ids(next)).toEqual([
+      ...existing.slice(1).map((r) => r.requestId),
+      "req-new",
+    ]);
+  });
+
+  test("AC-A19: the limit compares processedAt as points in time, not as strings", () => {
+    // "…T11:00:00Z" is older than "…T11:00:00.500Z" but sorts after it as a string.
+    const newer = Array.from({ length: LIMIT - 2 }, (_, i) =>
+      record(`req-${i}`, shifted(-(i + 1) * 60_000)),
+    );
+    const existing = [
+      record("req-older", "2026-03-10T03:00:00Z"),
+      record("req-younger", "2026-03-10T03:00:00.500Z"),
+      ...newer,
+    ];
+    const { store: next } = ok(
+      run(
+        makeStore({ processedRequests: existing }),
+        newRequest(),
+        context(NOW),
+      ),
+    );
+    expect(ids(next)).not.toContain("req-older");
+    expect(ids(next)).toContain("req-younger");
+  });
+
+  test("AC-A19: a requestId displaced by the limit is processed again, although it is younger than 30 days", () => {
+    const { input, store } = firstRequestAt(shifted(-DAY_MS));
+    const others = Array.from({ length: LIMIT - 1 }, (_, i) =>
+      record(`req-other-${i}`, shifted(-(i + 1) * 60_000)),
+    );
+    const full = makeStore({
+      ...store,
+      processedRequests: [...store.processedRequests, ...others],
+    });
+    const afterNew = deepFreeze(
+      ok(run(full, newRequest(), context(NOW, "new"))).store,
+    );
+    expect(ids(afterNew)).not.toContain("req-1");
+
+    const retry = ok(run(afterNew, input, context(shifted(1), "retry")));
+    expect(retry.result).toEqual({
+      requestId: "req-1",
+      replayed: false,
+      entries: [
+        {
+          entryId: "first-1",
+          name: wetWipes.name,
+          quantity: 4,
+          action: "merged",
+        },
+      ],
+    });
+  });
+
+  test("AC-A20: a replay, REQUEST_ID_CONFLICT and FAVORITE_NOT_FOUND leave processedRequests unchanged, expired records included", () => {
+    const {
+      input,
+      outcome,
+      store: afterFirst,
+    } = firstRequestAt(shifted(-DAY_MS));
+    const store = makeStore({
+      ...afterFirst,
+      processedRequests: [
+        record("req-expired", shifted(-MAX_AGE_MS - DAY_MS)),
+        ...afterFirst.processedRequests,
+      ],
+    });
+
+    const replay = ok(run(store, input, context(NOW, "unused")));
+    expect(replay.result).toEqual({ ...outcome.result, replayed: true });
+    expect(replay.store).toEqual(store);
+    expect(ids(replay.store)).toEqual(["req-expired", "req-1"]);
+
+    // Errors return no state at all (checked by expectError), and `run`
+    // checks that the frozen input store is unchanged.
+    expectError(
+      run(
+        store,
+        request("req-1", [{ favoriteId: dishSoap.id, quantity: 1 }]),
+        context(NOW),
+      ),
+      "REQUEST_ID_CONFLICT",
+    );
+    expectError(
+      run(
+        store,
+        request("req-new", [{ favoriteId: UNKNOWN_FAVORITE, quantity: 1 }]),
+        context(NOW),
+      ),
+      "FAVORITE_NOT_FOUND",
+    );
   });
 });

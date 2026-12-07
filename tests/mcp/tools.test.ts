@@ -60,6 +60,8 @@ describe("callTool error handling", () => {
     expect(result.structuredContent).toMatchObject({ code: "INTERNAL_ERROR" });
     expect(message(result)).toMatch(/same requestId/);
     expect(message(result)).toMatch(/same items/);
+    // A retry is only safe while the request record is retained (SPEC §4.5).
+    expect(message(result)).toMatch(/30 days/);
     expect(message(result)).not.toContain("disk exploded");
     expect(logs.join("\n")).toContain("disk exploded");
   });

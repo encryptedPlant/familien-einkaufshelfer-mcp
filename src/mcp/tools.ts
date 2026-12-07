@@ -62,6 +62,7 @@ export const TOOLS: readonly Tool[] = [
       "Each item is either { favoriteId, quantity } for a favourite that resolve_items returned as `resolved`, or { product, quantity } for a concrete product the user has explicitly selected (needs dmArticleNumber or dmUrl).",
       "requestId rules: use a new unique requestId (e.g. a UUID) for every new intended request.",
       "Reuse a requestId only to technically retry the same request with the same items in the same order; the retry returns the stored result with replayed: true and changes nothing.",
+      "Retries do not add items again while the request record is retained: up to 30 days, subject to the 500-record limit. A later retry with the same requestId is processed as a new request and can increase the quantity again.",
       "A later identical shopping wish is a new request and needs a new requestId.",
       "If the outcome is unclear after a possible write (e.g. timeout or lost connection), retry the same request with the same requestId instead of creating a new one.",
       "Never work around REQUEST_ID_CONFLICT by retrying automatically with a new requestId; report it to the user.",
@@ -71,7 +72,7 @@ export const TOOLS: readonly Tool[] = [
     annotations: {
       readOnlyHint: false,
       destructiveHint: false,
-      idempotentHint: true, // for identical arguments incl. the same requestId
+      idempotentHint: true, // for identical arguments incl. the same requestId, while its record is retained (SPEC §4.5)
       openWorldHint: false,
     },
   },
@@ -148,13 +149,14 @@ export async function callTool(
 /**
  * Tool-specific guidance for INTERNAL_ERROR (SPEC §4.7): never claims
  * success; only add_to_shopping_list has a safe retry (same requestId,
- * same items); a save_favorite retry could create a duplicate favourite.
+ * same items, while the request record is retained, SPEC §4.5); a
+ * save_favorite retry could create a duplicate favourite.
  */
 function internalErrorMessage(name: string): string {
   const base = "Unexpected server error; details are in the server log.";
   switch (name) {
     case "add_to_shopping_list":
-      return `${base} Success is not confirmed. Check get_shopping_list; if you retry, use the same requestId and the same items.`;
+      return `${base} Success is not confirmed. Check get_shopping_list; if you retry, use the same requestId and the same items. A retry is only recognised as such while the request record is retained (up to 30 days, subject to the 500-record limit); later it is processed as a new request.`;
     case "save_favorite":
       return `${base} It is unclear whether the favourite was saved. Check get_favorites first; do not call save_favorite again blindly.`;
     default:

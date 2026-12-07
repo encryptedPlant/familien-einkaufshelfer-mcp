@@ -56,7 +56,7 @@ type ProcessedRequest = {
   requestId: string;
   payloadHash: string;          // SHA-256 of the canonical JSON of the request items
   result: AddResult;            // the original successful result (§6.2)
-  processedAt: string;
+  processedAt: string;          // basis of the retention rule (§4.5)
 };
 ```
 
@@ -115,14 +115,21 @@ No substring or fuzzy matching. The server never picks one of several candidates
 
 - Every `add_to_shopping_list` call carries a client-generated `requestId`.
 - The `requestId` lookup, the list changes and the new `ProcessedRequest` record all happen inside one `update(fn)` (§4.6), i.e. under the lock and in the **same atomic write**. Either everything is persisted or nothing is.
-- Processed requests are persisted in the store file, so they survive restarts.
-- Same `requestId` and same payload → the stored result is returned with `replayed: true`; the list is not changed.
-- Same `requestId` and different payload → `REQUEST_ID_CONFLICT`; the list is not changed.
+- Processed requests are persisted in the store file, so they survive restarts. They are retained for a limited time and number only (see *Retention* below).
+- Same `requestId` as a retained record and same payload → the stored result is returned with `replayed: true`; the list is not changed.
+- Same `requestId` as a retained record and different payload → `REQUEST_ID_CONFLICT`; the list is not changed.
 - Failed requests are not recorded; the client may retry them with the same `requestId`.
 - Payload equality: SHA-256 over the canonical JSON (sorted keys) of the validated and normalised `items` array.
   - Normalisation follows §4.1–4.2 where applicable: text fields are trimmed and dm URLs are normalised, so equivalent spellings of a URL (e.g. with or without a trailing slash) count as identical.
   - Normalisation is independent of mutable favourite data: a `favoriteId` is hashed as given and is not resolved to the favourite's current fields. A later change to a favourite therefore cannot affect the replay of an already stored request.
   - Array order remains significant.
+- **Retention.** A request record is only needed to recognise a technical retry, and technical retries happen within seconds. The records are therefore kept for a limited time and number. This bounds the processed-request history; shopping entries and purchase history are unaffected.
+  - A record has **expired** if its `processedAt` lies more than 30 days before the `now` of the current request; a record exactly 30 days old has not expired. Timestamps are compared as points in time, not as strings. A record whose `processedAt` lies after `now` (e.g. after a clock change) has not expired.
+  - Expired records are disregarded **before** the `requestId` is looked up. An expired `requestId` therefore counts as unknown: the request is processed as a new request (`replayed: false`, never `REQUEST_ID_CONFLICT`), even with the same items, and can increase a quantity again.
+  - After a successful new request at most 500 records are stored: the new record always, plus the 499 newest other unexpired records by `processedAt`. For equal timestamps the record later in the array counts as newer. The kept records keep their relative order; the new record is appended. A record displaced by this limit counts as unknown from then on, even if it is younger than 30 days.
+  - Expired and displaced records are removed only as part of a successful new request, in the same atomic write. Replays and failed requests write nothing, so `processedRequests` stays unchanged. There is no background job.
+  - Consequence for clients: a retry with the same `requestId` does not add items again while the request record is retained (up to 30 days, subject to the 500-record limit). A later retry with the same `requestId` is processed as a new request.
+  - Both limits are named constants in `src/core/add-to-list.ts` (`PROCESSED_REQUEST_MAX_AGE_MS`, `MAX_PROCESSED_REQUESTS`).
 
 ### 4.6 Storage
 
@@ -153,7 +160,7 @@ Tool errors are returned as MCP tool results with `isError: true` and a JSON bod
 | `FAVORITE_NOT_FOUND` | A `favoriteId` does not exist |
 | `PRODUCT_IDENTITY_CONFLICT` | Contradicting identifiers (§4.2) |
 | `QUANTITY_LIMIT` | A resulting quantity would exceed 99 |
-| `REQUEST_ID_CONFLICT` | Known `requestId` with a different payload |
+| `REQUEST_ID_CONFLICT` | Known (retained, §4.5) `requestId` with a different payload |
 | `DUPLICATE_ALIAS` | Phase 2: alias already in use |
 | `STORAGE_UNAVAILABLE` | Lock timeout, missing permissions or other I/O failure |
 | `STORAGE_CORRUPT` | Store file content is invalid (JSON, schema, version) |
@@ -213,7 +220,7 @@ Output (`AddResult`): `{ requestId, replayed: boolean, entries: { entryId, name,
 - **AC-A5** Without a DAN, two dm URLs that differ only in query string, fragment, trailing slash or host case merge.
 - **AC-A6** Two favourites without dm identifiers but with the same name produce two separate entries.
 - **AC-A7** If the only existing entry for a product has status `bought`, adding the product creates a new open entry; the bought entry is unchanged.
-- **AC-A8** Retrying with the same `requestId` and the same items returns the original result with `replayed: true`; quantities are unchanged. This also holds when the retry spells a dm URL differently (e.g. trailing slash, query string, host case) or adds surrounding whitespace to a text field.
+- **AC-A8** Retrying with the same `requestId` and the same items while the request record is retained (§4.5) returns the original result with `replayed: true`; quantities are unchanged. This also holds when the retry spells a dm URL differently (e.g. trailing slash, query string, host case) or adds surrounding whitespace to a text field.
 - **AC-A9** Same `requestId` with different items (including the same items in a different order) → `REQUEST_ID_CONFLICT`; store unchanged.
 - **AC-A9a** A favourite is changed after a successful request (simulated by editing the store). Retrying the request with the same `requestId` and items still returns `replayed: true`, not `REQUEST_ID_CONFLICT`.
 - **AC-A10** One unknown `favoriteId` among valid items → `FAVORITE_NOT_FOUND`; nothing is written and the `requestId` is not recorded.
@@ -222,6 +229,11 @@ Output (`AddResult`): `{ requestId, replayed: boolean, entries: { entryId, name,
 - **AC-A13** An item with DAN 456 + URL X, while an open entry has DAN 123 + URL X → `PRODUCT_IDENTITY_CONFLICT`; store unchanged. The same applies when an item matches two open entries.
 - **AC-A14** If the write fails (simulated), the tool returns `STORAGE_UNAVAILABLE`, the file content is unchanged and no success is reported.
 - **AC-A15** If the store file is corrupt, the tool returns `STORAGE_CORRUPT` and the file is left byte-for-byte unchanged.
+- **AC-A16** Retention boundary (§4.5): on a new request, a record exactly 30 days old is kept and one older than 30 days (by 1 ms) is removed. A record with `processedAt` after `now` is kept. Timestamps with different fractional-second precision are compared as points in time.
+- **AC-A17** A retry with the same `requestId` and items exactly 30 days after the request is still a replay (`replayed: true`) and changes nothing.
+- **AC-A18** More than 30 days after the request, the same `requestId` is processed as a new request: with the same items `replayed: false` and the quantity increases again; with different items there is no `REQUEST_ID_CONFLICT`. The expired record is replaced by the new one, not duplicated.
+- **AC-A19** With 500 retained records, a new request leaves 500: the new record and the 499 newest others in their previous order. The new record is kept also when timestamps at the limit are equal and when all other records have `processedAt` in the future. A `requestId` displaced by the limit is processed as a new request, although it is younger than 30 days.
+- **AC-A20** A replay, `REQUEST_ID_CONFLICT` and `FAVORITE_NOT_FOUND` leave `processedRequests` unchanged, expired records included; nothing is written to the store file.
 
 ### 6.3 `get_shopping_list` (phase 1) – read-only
 
@@ -278,7 +290,7 @@ One German page ("Unsere Einkaufsliste"): the open list as the main area, the sa
 - **A2** All query parameters of dm product URLs are treated as tracking parameters. The product is identified by the URL path.
 - **A3** The DAN is a digit string. Its exact length is not validated beyond 1–13 digits.
 - **A4** A list entry keeps the product snapshot (name, category) from when it was created. Merges only change the quantity and fill missing identifiers.
-- **A5** Processed `requestId`s are kept indefinitely in v1. The expected volume is small for a single family.
+- **A5** Processed `requestId`s are retained for 30 days and at most 500 records (§4.5). Technical retries happen within seconds, so 30 days leave a wide margin; a single family makes far fewer than 500 requests in 30 days, so the 500-record limit rarely applies. This bounds the processed-request history; shopping entries and purchase history are unaffected. A client that resends an old request after its record was removed adds the items again; this is accepted, because every new shopping wish uses a new `requestId` anyway.
 - **A6** If two favourites share a dm identifier, they count as the same product and merge on the list. `save_favorite` does not reject this.
 - **A7** "Remove" in the UI deletes the entry permanently. "Bought" keeps it.
 - **A8** Next.js bundles the code, so the location-based project-root lookup is not relied on in the UI. Observed with Next.js 16.4.6 (Turbopack): `import.meta.url` is rewritten to a path computed relative to the build output, and `.next/` contains its own `package.json`, so the result depends on undocumented bundler behaviour. The UI therefore passes its start-up directory as the root to the shared path function (`resolveStorePath(env, root)`); `next dev`/`next start` (and `npm run …`) run in the project root. The UI checks that this directory holds this project's `package.json` and otherwise refuses to resolve a path (shown as a setup error). AC-ST4 covers the MCP side; Vitest and a Playwright test against the built project cover the UI side (default and relative path compared with the MCP server's logged path).
@@ -296,6 +308,6 @@ One German page ("Unsere Einkaufsliste"): the open list as the main area, the sa
 - Units, prices, stock, stores.
 - Live updates in the UI (push, polling).
 - Multiple lists, users, authentication, remote hosting.
-- Pruning of processed `requestId`s; schema migrations beyond `version: 1`.
+- Schema migrations beyond `version: 1`.
 - Purchase-interval suggestions, external list sync, voice input (see README roadmap).
 - Automated tests against dm's live server or an LLM; the end-to-end flow with Claude and dm is checked manually and documented.
