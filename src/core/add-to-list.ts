@@ -18,6 +18,7 @@ import type {
   AddResultEntry,
   AddToShoppingListInput,
   ListEntry,
+  ProcessedRequest,
   ProductRef,
   StoreFile,
 } from "./types";
@@ -38,14 +39,30 @@ export type AddOutcome = {
 const MAX_QUANTITY = 99;
 
 /**
+ * Retention of processed requests (SPEC §4.5). A record whose `processedAt`
+ * lies more than this before `now` has expired; technical retries happen
+ * within seconds, so 30 days leave a wide margin.
+ */
+export const PROCESSED_REQUEST_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+/** At most this many records are stored, the new one included. */
+export const MAX_PROCESSED_REQUESTS = 500;
+
+/**
  * Applies a validated request. Order of decisions:
- * 1. A known `requestId` is answered from the stored record before any
+ * 1. Expired request records are disregarded (SPEC §4.5): an expired
+ *    `requestId` counts as unknown.
+ * 2. A known `requestId` is answered from the stored record before any
  *    favourite is resolved: same payload → original result with
  *    `replayed: true`, different payload → `REQUEST_ID_CONFLICT`.
- * 2. Otherwise the items are applied in input order to the open entries,
+ * 3. Otherwise the items are applied in input order to the open entries,
  *    including entries created or updated by earlier items of the request.
- * 3. Any error rejects the whole request: no state is returned and the
+ * 4. Any error rejects the whole request: no state is returned and the
  *    request is not recorded, so it can be retried with the same requestId.
+ *
+ * Only a successful new request returns a new state; its processed requests
+ * are the retained records plus the new one, limited to
+ * `MAX_PROCESSED_REQUESTS`. A replay returns the input state unchanged, so
+ * expired records are only removed together with a real change.
  */
 export function addToShoppingList(
   store: StoreFile,
@@ -53,8 +70,9 @@ export function addToShoppingList(
   context: AddContext,
 ): Result<AddOutcome> {
   const hash = payloadHash(input.items);
+  const retained = unexpiredRequests(store.processedRequests, context.now);
 
-  const processed = store.processedRequests.find(
+  const processed = retained.find(
     (record) => record.requestId === input.requestId,
   );
   if (processed !== undefined) {
@@ -147,7 +165,7 @@ export function addToShoppingList(
         ...store,
         list,
         processedRequests: [
-          ...store.processedRequests,
+          ...newestRequests(retained, MAX_PROCESSED_REQUESTS - 1),
           {
             requestId: input.requestId,
             payloadHash: hash,
@@ -159,6 +177,41 @@ export function addToShoppingList(
       result,
     },
   };
+}
+
+/**
+ * Records that have not expired at `now`, in their stored order. Timestamps
+ * are compared as points in time (`Date.parse`), not as strings. A record
+ * with `processedAt` after `now` (e.g. clock change) is not expired.
+ */
+function unexpiredRequests(
+  records: readonly ProcessedRequest[],
+  now: string,
+): readonly ProcessedRequest[] {
+  const nowMs = Date.parse(now);
+  return records.filter(
+    (record) =>
+      !(nowMs - Date.parse(record.processedAt) > PROCESSED_REQUEST_MAX_AGE_MS),
+  );
+}
+
+/**
+ * The `limit` newest records by `processedAt`, in their stored order. For
+ * equal timestamps the record later in the array counts as newer.
+ */
+function newestRequests(
+  records: readonly ProcessedRequest[],
+  limit: number,
+): readonly ProcessedRequest[] {
+  if (records.length <= limit) return records;
+  const keep = new Set(
+    records
+      .map((record, index) => ({ index, time: Date.parse(record.processedAt) }))
+      .sort((a, b) => b.time - a.time || b.index - a.index)
+      .slice(0, limit)
+      .map(({ index }) => index),
+  );
+  return records.filter((_, index) => keep.has(index));
 }
 
 type ResolvedItem = {

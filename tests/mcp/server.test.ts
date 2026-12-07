@@ -103,6 +103,14 @@ describe("protocol (additional protocol tests)", () => {
       expect(byName.add_to_shopping_list?.description).toMatch(
         /REQUEST_ID_CONFLICT/,
       );
+      // Retention (SPEC §4.5): the replay promise is limited in time and number.
+      expect(byName.add_to_shopping_list?.description).toMatch(/30 days/);
+      expect(byName.add_to_shopping_list?.description).toMatch(
+        /500-record limit/,
+      );
+      expect(byName.add_to_shopping_list?.description).toMatch(
+        /processed as a new request/,
+      );
     },
     TIMEOUT,
   );
