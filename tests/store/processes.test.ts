@@ -6,7 +6,7 @@ import type { Result } from "../../src/core/errors";
 import type { AddResult, StoreFile } from "../../src/core/types";
 import { createJsonFileStore } from "../../src/store/json-file-store";
 import { toothpasteMint } from "../fixtures/favorites";
-import { validStore } from "../fixtures/store";
+import { ENTRY_BOUGHT, validStore } from "../fixtures/store";
 import {
   killAllWorkers,
   makeTempDir,
@@ -260,6 +260,61 @@ describe("cross-process lock (SPEC §4.6, A9)", () => {
       expect(result).toEqual({ ok: true, value: "recovered" });
       expect((await readStore()).list).toHaveLength(1);
       expect(existsSync(`${storePath}.lock`)).toBe(false);
+    },
+    TIMEOUT,
+  );
+});
+
+describe("reopening with separate OS processes (SPEC §6.7, AC-U13)", () => {
+  test(
+    "AC-U13: reopening an entry while another process adds the same product never leaves two open entries of it",
+    async () => {
+      const reopen = startWorker({
+        type: "reopen",
+        storePath,
+        entryId: ENTRY_BOUGHT,
+        waitForGo: true,
+        options: { lockRetryIntervalMs: 10 },
+      });
+      const add = addWorker(
+        "eeeeeeee",
+        [
+          {
+            requestId: "req-same-product",
+            items: [
+              {
+                product: { name: "Zahnseide mint", dmArticleNumber: "100007" },
+                quantity: 2,
+              },
+            ],
+          },
+        ],
+        true,
+      );
+      await startTogether([reopen, add]);
+      const reopened = (await reopen.next("done")).result as Result<unknown>;
+      const [added] = await results(add);
+
+      const open = (await readStore()).list.filter(
+        (e) => e.status === "open" && e.product.dmArticleNumber === "100007",
+      );
+      expect(open).toHaveLength(1);
+      if (reopened.ok) {
+        // Reopened first: the add merged into the reopened entry.
+        expect(open[0]).toMatchObject({ id: ENTRY_BOUGHT, quantity: 3 });
+        expect(added).toMatchObject({
+          ok: true,
+          value: { entries: [{ entryId: ENTRY_BOUGHT, action: "merged" }] },
+        });
+      } else {
+        // Added first: a new entry, and the reopen was refused.
+        expect(reopened).toMatchObject({
+          ok: false,
+          error: { code: "PRODUCT_ALREADY_OPEN" },
+        });
+        expect(open[0]).toMatchObject({ quantity: 2 });
+        expect(open[0]?.id).not.toBe(ENTRY_BOUGHT);
+      }
     },
     TIMEOUT,
   );

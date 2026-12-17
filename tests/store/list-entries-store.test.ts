@@ -6,10 +6,13 @@ import {
   createJsonFileStore,
   type FileSystem,
 } from "../../src/store/json-file-store";
+import type { StoreFile } from "../../src/core/types";
 import {
   markEntryBoughtInStore,
   removeEntryFromStore,
+  reopenEntryInStore,
 } from "../../src/store/operations";
+import type { Store } from "../../src/store/store";
 import { ENTRY_BOUGHT, ENTRY_OPEN, validStore } from "../fixtures/store";
 import { makeTempDir, removeTempDir } from "./processes";
 
@@ -152,6 +155,107 @@ describe("removeEntryFromStore (SPEC §6.7, A7)", () => {
       error: { code: "STORAGE_CORRUPT" },
     });
     expect(writes).toBe(0);
+    expect(await readFile(storePath)).toEqual(before);
+  });
+});
+
+describe("reopenEntryInStore (SPEC §6.7, AC-U11–AC-U13)", () => {
+  const OTHER = "e0000000-0000-4000-8000-000000000004";
+
+  /** validStore() plus an open entry of the bought product (DAN 100007). */
+  function withOpenTwin(): StoreFile {
+    const base = validStore();
+    return {
+      ...base,
+      list: [
+        ...base.list,
+        {
+          id: OTHER,
+          product: { name: "Zahnseide", dmArticleNumber: "100007" },
+          quantity: 1,
+          status: "open",
+          addedAt: "2026-02-04T09:00:00.000Z",
+        },
+      ],
+    };
+  }
+
+  test("AC-U11: persists the reopened entry in one write; the rest of the store is unchanged", async () => {
+    const result = await reopenEntryInStore(store(), ENTRY_BOUGHT);
+    const expected = validStore();
+    const { boughtAt: _dropped, ...reopened } = expected.list[1]!;
+    expect(result).toEqual({
+      ok: true,
+      value: { ...reopened, status: "open" },
+    });
+    expect(writes).toBe(1);
+    expect(await saved()).toEqual({
+      ...expected,
+      list: [expected.list[0], { ...reopened, status: "open" }],
+    });
+  });
+
+  test.each([
+    ["already open", ENTRY_OPEN, "ENTRY_NOT_BOUGHT"],
+    ["removed in the meantime", MISSING, "ENTRY_NOT_FOUND"],
+  ])(
+    "an entry %s (id %s) → %s; nothing is written",
+    async (_, entryId, code) => {
+      const before = await readFile(storePath);
+      const result = await reopenEntryInStore(store(), entryId);
+      expect(result).toMatchObject({ ok: false, error: { code } });
+      expect(writes).toBe(0);
+      expect(await readFile(storePath)).toEqual(before);
+    },
+  );
+
+  test("AC-U13: the same product open as another entry → PRODUCT_ALREADY_OPEN; the file is byte-for-byte unchanged", async () => {
+    await writeFile(storePath, JSON.stringify(withOpenTwin(), null, 2));
+    const before = await readFile(storePath);
+    const result = await reopenEntryInStore(store(), ENTRY_BOUGHT);
+    expect(result).toMatchObject({
+      ok: false,
+      error: { code: "PRODUCT_ALREADY_OPEN" },
+    });
+    expect(writes).toBe(0);
+    expect(await readFile(storePath)).toEqual(before);
+  });
+
+  test("AC-U13: the conflict check uses the state read under the lock inside update(fn), not a separate read", async () => {
+    let reads = 0;
+    const locked: Store = {
+      path: storePath,
+      read: async () => {
+        reads++;
+        return { ok: true, value: validStore() };
+      },
+      // The state inside the locked update already contains the open twin,
+      // e.g. because another process added it just before.
+      update: async (fn) => {
+        const decision = fn(withOpenTwin());
+        if (!decision.ok) return decision;
+        return { ok: true, value: decision.value };
+      },
+    };
+    const result = await reopenEntryInStore(locked, ENTRY_BOUGHT);
+    expect(result).toMatchObject({
+      ok: false,
+      error: { code: "PRODUCT_ALREADY_OPEN" },
+    });
+    expect(reads).toBe(0);
+  });
+
+  test("a failing write → STORAGE_UNAVAILABLE, no success and the file is unchanged", async () => {
+    const before = await readFile(storePath);
+    const failing = store({
+      rename: () =>
+        Promise.reject(Object.assign(new Error("denied"), { code: "EACCES" })),
+    });
+    const result = await reopenEntryInStore(failing, ENTRY_BOUGHT);
+    expect(result).toMatchObject({
+      ok: false,
+      error: { code: "STORAGE_UNAVAILABLE" },
+    });
     expect(await readFile(storePath)).toEqual(before);
   });
 });
