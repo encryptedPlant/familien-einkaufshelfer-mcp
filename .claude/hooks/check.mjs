@@ -1,19 +1,27 @@
-// Claude Code Stop hook: runs the typecheck and Vitest before a turn may end.
+// Claude Code Stop hook: runs the typecheck, Vitest and the Prettier check
+// before a turn may end.
 //
-// Exit 0  -> all checks passed (or the loop guard released a failing state,
-//            which is reported to the user via `systemMessage`).
+// Exit 0  -> all checks passed, nothing changed since the last fully green run
+//            (skipped silently), or the loop guard released a failing state,
+//            which is reported to the user via `systemMessage`.
 // Exit 2  -> a check failed or could not be started; stderr is fed back to
 //            Claude so it keeps working on the cause.
 //
+// `node .claude/hooks/check.mjs --reset-cache` deletes the stored green
+// fingerprint, e.g. after `npm install` (git-ignored files such as
+// node_modules are not part of the fingerprint).
+//
 // Only local tools are run (no network, no AI calls). The checks mirror the
-// npm scripts `typecheck` and `test` in package.json; keep them in sync.
+// npm scripts `typecheck`, `test` and `format:check` in package.json; keep
+// them in sync.
 
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -23,8 +31,11 @@ import { fileURLToPath } from "node:url";
 
 /** Consecutive blocked stops within one turn before the loop guard gives up. */
 const MAX_BLOCKS = 3;
-const CHECK_TIMEOUT_MS = 120_000;
+// Worst case: 2 fingerprints x 4 git calls x 5 s + 60 + 140 + 50 s of checks
+// = 290 s, inside the 300 s timeout in .claude/settings.json.
+const GIT_TIMEOUT_MS = 5_000;
 const OUTPUT_TAIL_LINES = 40;
+const FINGERPRINT_VERSION = "1";
 
 // The project root is derived from this file's location, never from the cwd.
 const projectRoot = resolve(
@@ -40,6 +51,7 @@ const checks = [
     pkg: "typescript",
     bin: "tsc",
     args: ["--noEmit"],
+    timeoutMs: 60_000,
   },
   {
     name: "Vitest",
@@ -47,6 +59,15 @@ const checks = [
     pkg: "vitest",
     bin: "vitest",
     args: ["run", "--passWithNoTests"],
+    timeoutMs: 140_000,
+  },
+  {
+    name: "Format",
+    script: "npm run format:check",
+    pkg: "prettier",
+    bin: "prettier",
+    args: ["--check", "."],
+    timeoutMs: 50_000,
   },
 ];
 
@@ -94,6 +115,116 @@ function clearBlocks(file) {
   }
 }
 
+// --- Green cache -----------------------------------------------------------
+// One file per project root holds the fingerprint of the last fully green
+// run. Any error while computing, reading or writing it means "no cache":
+// the checks run, and nothing is stored.
+
+function greenCacheFile() {
+  const key = createHash("sha256").update(projectRoot).digest("hex");
+  return join(
+    tmpdir(),
+    "einkaufshelfer-stop-hook",
+    `${key.slice(0, 32)}.green.json`,
+  );
+}
+
+/** Runs git in the project root; returns stdout or null on any failure. */
+function git(args) {
+  const result = spawnSync("git", args, {
+    cwd: projectRoot,
+    encoding: "buffer",
+    windowsHide: true,
+    timeout: GIT_TIMEOUT_MS,
+    maxBuffer: 64 * 1024 * 1024,
+    // Read-only status: never take the index lock (parallel sessions).
+    env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
+  });
+  if (result.error || result.signal || result.status !== 0) return null;
+  return result.stdout;
+}
+
+/**
+ * Fingerprint of everything the checks read that git can see: HEAD, the
+ * status incl. untracked files, the diff against HEAD and the content of
+ * untracked, non-ignored files, plus the Node version. Null if git is
+ * missing, this is not a repository, or anything fails.
+ */
+function fingerprint() {
+  try {
+    const head = git(["rev-parse", "--verify", "HEAD"]);
+    if (head === null) return null;
+    const status = git([
+      "status",
+      "--porcelain=v1",
+      "-z",
+      "--untracked-files=all",
+    ]);
+    if (status === null) return null;
+    const diff = git(["diff", "HEAD", "--binary", "--no-ext-diff"]);
+    if (diff === null) return null;
+    const untracked = git(["ls-files", "--others", "--exclude-standard", "-z"]);
+    if (untracked === null) return null;
+
+    const hash = createHash("sha256");
+    const part = (label, value) => {
+      hash.update(`${label}\0${value.length}\0`);
+      hash.update(value);
+    };
+    part("version", FINGERPRINT_VERSION);
+    part("node", process.version);
+    part("head", head);
+    part("status", status);
+    part("diff", diff);
+    const paths = untracked.toString("utf8").split("\0").filter(Boolean).sort();
+    for (const path of paths) {
+      part("untracked", path);
+      part("content", readFileSync(join(projectRoot, path)));
+    }
+    return hash.digest("hex");
+  } catch {
+    return null;
+  }
+}
+
+function readGreen(file) {
+  try {
+    const value = JSON.parse(readFileSync(file, "utf8")).fingerprint;
+    return typeof value === "string" && /^[0-9a-f]{64}$/.test(value)
+      ? value
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Atomic write: temp file in the same directory, then rename. */
+function writeGreen(file, value) {
+  const temp = `${file}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
+  try {
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(temp, JSON.stringify({ fingerprint: value }));
+    renameSync(temp, file);
+    return true;
+  } catch {
+    try {
+      rmSync(temp, { force: true });
+    } catch {
+      // Best effort: a stray temp file is never read as a cache.
+    }
+    return false;
+  }
+}
+
+function clearGreen(file) {
+  try {
+    rmSync(file, { force: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** Resolves a package's bin entry to an absolute JS file inside node_modules. */
 function resolveBin(pkg, bin) {
   const pkgDir = join(projectRoot, "node_modules", pkg);
@@ -132,7 +263,7 @@ function runCheck(check) {
     cwd: projectRoot,
     encoding: "utf8",
     windowsHide: true,
-    timeout: CHECK_TIMEOUT_MS,
+    timeout: check.timeoutMs,
     maxBuffer: 32 * 1024 * 1024,
     env: { ...process.env, FORCE_COLOR: "0", NO_COLOR: "1" },
   });
@@ -141,7 +272,7 @@ function runCheck(check) {
   if (result.error) {
     const reason =
       result.error.code === "ETIMEDOUT"
-        ? `timed out after ${CHECK_TIMEOUT_MS / 1000} s`
+        ? `timed out after ${check.timeoutMs / 1000} s`
         : `could not be started: ${result.error.message}`;
     return { ok: false, summary: reason, output };
   }
@@ -177,6 +308,16 @@ function report(results) {
 }
 
 function main() {
+  const greenFile = greenCacheFile();
+  if (process.argv.includes("--reset-cache")) {
+    if (!clearGreen(greenFile)) {
+      process.stderr.write(`Stop hook: could not delete ${greenFile}.\n`);
+      return 1;
+    }
+    process.stdout.write("Stop hook: green cache cleared.\n");
+    return 0;
+  }
+
   const input = readHookInput();
   const file = stateFile(String(input.session_id ?? "manual"));
   // stop_hook_active is true when Claude is already continuing because this
@@ -189,6 +330,13 @@ function main() {
       `Stop hook: no package.json found in ${projectRoot}; cannot run checks.\n`,
     );
     return 2;
+  }
+
+  // Unchanged since the last fully green run: skip silently.
+  const before = fingerprint();
+  if (before !== null && readGreen(greenFile) === before) {
+    clearBlocks(file);
+    return 0;
   }
 
   const results = checks.map((check) => {
@@ -205,15 +353,27 @@ function main() {
   if (results.every(({ result }) => result.ok)) {
     clearBlocks(file);
     if (results.some(({ result }) => result.noTests)) {
+      // Not cached: the warning should show again on the next stop.
+      clearGreen(greenFile);
       process.stdout.write(
         JSON.stringify({
           systemMessage:
-            "Stop hook: typecheck passed; Vitest found no test files, so nothing was tested.",
+            "Stop hook: typecheck and format check passed; Vitest found no test files, so nothing was tested.",
         }),
       );
+      return 0;
+    }
+    // Store only if the tree did not change while the checks ran.
+    if (before !== null && fingerprint() === before) {
+      writeGreen(greenFile, before);
+    } else {
+      clearGreen(greenFile);
     }
     return 0;
   }
+
+  // Never keep a green state once a check failed.
+  clearGreen(greenFile);
 
   const blocks = previousBlocks + 1;
   const failed = results
@@ -231,7 +391,7 @@ function main() {
     const message =
       `Stop hook LOOP GUARD: checks are still failing ${why} (${failed.join(", ")}). ` +
       `Claude was allowed to finish anyway - the project is NOT green. ` +
-      `Run "npm run typecheck" and "npm test" to see the errors.`;
+      `Run "npm run typecheck", "npm test" and "npm run format:check" to see the errors.`;
     process.stdout.write(JSON.stringify({ systemMessage: message }));
     process.stderr.write(`${message}\n\n${report(results)}\n`);
     return 0;
