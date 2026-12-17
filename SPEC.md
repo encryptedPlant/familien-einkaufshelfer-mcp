@@ -12,7 +12,7 @@ An MCP server that turns structured shopping requests from an AI client (Claude)
 |---|---|
 | **1 – Core (first slice)** | Core logic (matching, product identity, merging, idempotency), JSON storage, MCP tools `resolve_items`, `add_to_shopping_list`, `get_shopping_list`, Vitest unit and storage integration tests. Tooling: TypeScript strict, Zod, Prettier, Vitest. |
 | 2 – Favourites & dm | MCP tools `get_favorites`, `save_favorite`; `.mcp.json` with this server and dm's public MCP server; documented manual run. |
-| 3 – UI | Small Next.js UI (German): favourites (read-only), shopping list, mark as bought, remove; Playwright E2E. |
+| 3 – UI | Small Next.js UI (German): favourites (read-only), shopping list, mark as bought, remove, put recent purchases back, automatic refresh; Playwright E2E. |
 | Later (open) | ESLint and GitHub Actions CI. Not part of phases 1–3; open for a later phase. |
 
 Only phase 1 is specified in full detail. Phases 2–3 are specified as far as they constrain the phase 1 data model.
@@ -168,6 +168,8 @@ Tool errors are returned as MCP tool results with `isError: true` and a JSON bod
 | `INTERNAL_ERROR` | Unexpected internal exception in the server |
 | `ENTRY_NOT_FOUND` | UI only (§6.7): the list entry no longer exists |
 | `ENTRY_NOT_OPEN` | UI only (§6.7): the list entry is already bought |
+| `ENTRY_NOT_BOUGHT` | UI only (§6.7): the list entry to reopen is already open |
+| `PRODUCT_ALREADY_OPEN` | UI only (§6.7): the product to reopen is already on the list as another open entry |
 
 `INTERNAL_ERROR` never claims success; technical details are only logged to stderr, never returned to the client. It does not guarantee that nothing was changed: an unexpected exception may occur after a write has already completed. Expected failures always use the codes above.
 
@@ -272,18 +274,23 @@ Input: `ProductRef` with required `category` and optional `aliases`.
 
 ### 6.7 UI (phase 3)
 
-One German page ("Unsere Einkaufsliste"): the open list as the main area, the saved favourites as a separate second area. Rendered on the server in the Node.js runtime at request time (no static prerendering, no data cache); changes are Server Actions in the same runtime. No live updates: changes by the MCP server become visible on the next page load; after a UI change the page data is refreshed.
+One German page ("Unsere Einkaufsliste"): the open list as the main area; recent purchases ("Erledigt") and the saved favourites as separate, subordinate areas, both collapsed by default. Rendered on the server in the Node.js runtime at request time (no static prerendering, no data cache); changes are Server Actions in the same runtime. After a UI change the page data is refreshed; changes by other processes such as the MCP server appear through the automatic refresh (AC-U15).
 
-- **AC-U1** The shopping list page shows open entries with name and quantity (as sales packs, "2 Packungen"), plus category and dm product link where stored, reading the store on every request. Nothing that is not stored (links, prices, availability) is shown.
-- **AC-U2** "Gekauft" sets status `bought` and `boughtAt` (current time) on that entry; the entry disappears from the open list and stays stored.
-- **AC-U3** "Entfernen" deletes only that entry permanently, after an inline confirmation (confirm / cancel; no browser dialog). Cancel changes nothing.
+- **AC-U1** The shopping list page shows open entries with name and quantity (sales packs: "2×" before the name, "2 Packungen" in the accessible name, one line on the page explains it), plus category and dm product link where stored, reading the store on every request. Nothing that is not stored (links, prices, availability) is shown.
+- **AC-U2** Ticking an entry (native checkbox with a large label) sets status `bought` and `boughtAt` (current time) on that entry; the entry disappears from the open list and stays stored.
+- **AC-U3** "Entfernen" (icon button outside the tick area) deletes only that entry permanently, after an inline confirmation (confirm / cancel; no browser dialog). Cancel changes nothing.
 - **AC-U4** Favourites are listed read-only with name, category and aliases.
 - **AC-U5** Changes address the entry by its id (never by name) and run completely inside one `update(fn)`; favourites, other entries and `processedRequests` are kept.
-- **AC-U6** Only open entries can be changed. An entry that was removed in the meantime → `ENTRY_NOT_FOUND`; one that was bought in the meantime → `ENTRY_NOT_OPEN` (its `boughtAt` is kept; a bought entry is never deleted). Nothing is written in either case, and the UI says so ("nothing was changed") instead of reporting success, then shows the current list. Retrying a change is therefore safe.
-- **AC-U7** A change is shown as successful only after the write is confirmed. While it runs, the entry shows its progress and ignores further activation. Errors are shown at the entry, which keeps its buttons for another try. Status and error messages are live regions.
+- **AC-U6** Only open entries can be marked as bought or removed. An entry that was removed in the meantime → `ENTRY_NOT_FOUND`; one that was bought in the meantime → `ENTRY_NOT_OPEN` (its `boughtAt` is kept; a bought entry is never deleted). Nothing is written in either case, and the UI says so ("nothing was changed") instead of reporting success, then shows the current list. Retrying a change is therefore safe.
+- **AC-U7** A change is shown as successful only after the write is confirmed. While it runs, the entry shows its progress (no tick, no struck-through name) and ignores further activation. Errors are shown at the entry, which keeps its buttons for another try. Status and error messages are live regions.
 - **AC-U8** A missing store file is shown as "no list saved yet"; an unreadable or invalid store, or an unresolvable store path, is shown as a load error that never looks like an empty list. The UI shows no file paths and no technical details (they are logged to stderr).
 - **AC-U9** The UI uses the same path function and the same storage `update(fn)` as the MCP server; in the built project it resolves the same absolute path as the MCP server for the default and for a relative `EINKAUFSHELFER_DATA_FILE` (A8). The build does not read the store.
 - **AC-U10** Development, production and test servers listen on 127.0.0.1 only. Every request (pages, Server Action POSTs, static files) whose `Host` hostname is not `127.0.0.1`, `localhost` or `[::1]` (any port, case-insensitive) is refused by `proxy.ts` with 403 and a short German text without details; a missing, empty or malformed `Host` is refused as well. This covers DNS rebinding, where `Origin` and `Host` both carry the attacker's domain and Next.js's own Server Action check (`Origin` must match `Host`) would pass. Not covered: there is no authentication, so any local program or user on the same computer can read and change the list; a request with a loopback `Host` from another local origin is only limited by Next.js's `Origin` check.
+- **AC-U11** "Wieder auf die Liste" sets a bought entry back to `open` and removes `boughtAt`; id, product, quantity, `addedAt` and everything else in the store are kept. The entry is addressed by id; reading, checking and writing run inside one `update(fn)`. The status message and the focus move to the open list.
+- **AC-U12** Reopening a missing entry → `ENTRY_NOT_FOUND`, an entry that is already open → `ENTRY_NOT_BOUGHT`; nothing is written and the UI says so.
+- **AC-U13** If the same product (§4.2) is already on the list as another open entry, reopening is refused and nothing is merged or written: `PRODUCT_ALREADY_OPEN`, or `PRODUCT_IDENTITY_CONFLICT` if the dm article numbers contradict each other for the same dm URL. The message is shown at the entry. Merging would change the quantity of an entry the user did not touch.
+- **AC-U14** "Erledigt" lists entries with `boughtAt` in the last 24 hours, newest first; exactly 24 hours is included, a `boughtAt` after the current time is not shown. The limit is computed on the server. Older purchases stay stored unchanged.
+- **AC-U15** The open page refreshes its data when the window gets the focus, when the page becomes visible and every 10 seconds while it is visible. At most one refresh runs at a time, with one timer. It pauses while an action runs or a removal confirmation is open and continues at the next regular occasion. It never moves the focus and triggers no action. Before each refresh the page checks that the server answers (`HEAD /`); if not, the page stays as it is and tries again later. Entries that appear while the page is open are highlighted for a few seconds (static with `prefers-reduced-motion`), without naming who added them.
 
 ## 7. Assumptions
 
@@ -293,7 +300,7 @@ One German page ("Unsere Einkaufsliste"): the open list as the main area, the sa
 - **A4** A list entry keeps the product snapshot (name, category) from when it was created. Merges only change the quantity and fill missing identifiers.
 - **A5** Processed `requestId`s are retained for 30 days and at most 500 records (§4.5). Technical retries happen within seconds, so 30 days leave a wide margin; a single family makes far fewer than 500 requests in 30 days, so the 500-record limit rarely applies. This bounds the processed-request history; shopping entries and purchase history are unaffected. A client that resends an old request after its record was removed adds the items again; this is accepted, because every new shopping wish uses a new `requestId` anyway.
 - **A6** If two favourites share a dm identifier, they count as the same product and merge on the list. `save_favorite` does not reject this.
-- **A7** "Remove" in the UI deletes the entry permanently. "Bought" keeps it.
+- **A7** "Remove" in the UI deletes the entry permanently. "Bought" keeps it; for 24 hours it can be put back on the list in the UI.
 - **A8** Next.js bundles the code, so the location-based project-root lookup is not relied on in the UI. Observed with Next.js 16.4.6 (Turbopack): `import.meta.url` is rewritten to a path computed relative to the build output, and `.next/` contains its own `package.json`, so the result depends on undocumented bundler behaviour. The UI therefore passes its start-up directory as the root to the shared path function (`resolveStorePath(env, root)`); `next dev`/`next start` (and `npm run …`) run in the project root. The UI checks that this directory holds this project's `package.json` and otherwise refuses to resolve a path (shown as a setup error). AC-ST4 covers the MCP side; Vitest and a Playwright test against the built project cover the UI side (default and relative path compared with the MCP server's logged path).
 - **A9** Cross-process lock: `proper-lockfile`, lock directory `<store file>.lock` next to the store. The holder refreshes the lock's mtime, nominally every 1 s; a lock whose mtime is older than 4 s (stale time) counts as abandoned and is taken over by the next process that tries to lock. An actively refreshed lock is never taken over, however long others wait; they fail after 5 s with `STORAGE_UNAVAILABLE`. After a crash, writes work again once the left-behind lock is older than 4 s. Limits: detection relies on the lock's mtime and on the holder's event loop. A holder that is suspended or blocked for longer than the stale time can lose its lock. The loss is only noticed at the holder's next refresh attempt that actually runs. Nominally that is about 1 s later, but a paused process or a blocked event loop can delay it further, so detection within a fixed time is not guaranteed. The holder checks the known lock state before writing and immediately before every rename attempt, including retries; once the loss is known it starts no further rename, removes its own temp file (best effort), returns `STORAGE_UNAVAILABLE` and leaves the store file and the now foreign lock untouched. A rename that has already started, or that starts before the loss is noticed, cannot be undone, so this is no complete protection against arbitrary process pauses. Only processes on the same machine and local file system are supported (no network shares), and programs that edit the file without taking the lock are not prevented from doing so.
 - **A10** Temp files are named `.<store file name>.<pid>.<uuid>.tmp`, live in the store directory and are flushed to disk before the rename. A temp file left behind by a crash is not removed automatically. A new state is validated against the store schema before it is written; invalid content is refused with `STORAGE_CORRUPT` and nothing is written. An empty `EINKAUFSHELFER_DATA_FILE` counts as unset.
@@ -307,7 +314,8 @@ One German page ("Unsere Einkaufsliste"): the open list as the main area, the sa
 - Editing or deleting favourites.
 - MCP tools for marking items as bought or removing them (UI only).
 - Units, prices, stock, stores.
-- Live updates in the UI (push, polling).
+- Push updates in the UI (WebSockets, server-sent events); the page polls instead (AC-U15).
+- A purchase history beyond the last 24 hours in the UI.
 - Multiple lists, users, authentication, remote hosting.
 - Schema migrations beyond `version: 1`.
 - Purchase-interval suggestions, external list sync, voice input (see README roadmap).
