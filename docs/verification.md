@@ -13,6 +13,8 @@ Phase 3: the first usable shopping UI (Next.js, German) on the shared store – 
 
 Processed request records are retained for 30 days and at most 500 (SPEC §4.5); older ones are removed with the next successful new request.
 
+The UI was redesigned for phones first (December 2026), with reopening of recent purchases and automatic refresh (SPEC §6.7, AC-U11–AC-U15).
+
 Done and verified:
 
 - [x] Tooling installed and configured: TypeScript (`strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`), Zod, Prettier, Vitest, MCP TypeScript SDK. `npm run typecheck` and `npm run format:check` pass.
@@ -89,13 +91,25 @@ Done and verified:
 
   The new tests were written together with the code and were not run against a missing implementation. Deliberately broken variants, each caught: without `connection()` the build prerendered `/` statically (7 of 9 Playwright tests failed at that time, incl. the canary check); "Entfernen" also deletes bought entries (3 Vitest tests, 1 Playwright AC-U6 test); "Gekauft" overwrites an existing `boughtAt` (5 Vitest tests); a failing `update` reported as done (1 Vitest test); entry looked up by name instead of id (1 Vitest test); host check disabled (2 Playwright tests). All variants were reverted; no test was changed for them. Visual check in the desktop app's browser pane at 375 px (simulated phone) and 1280 px with a fictional store: long names, keyboard operation, inline confirmation, empty list, load error and a failing change.
 
+- [x] UI redesign, "Erledigt" and automatic refresh (SPEC §6.7, AC-U11–AC-U15), checked on 2026-12-17; 44 further Vitest tests (453 in total) and 22 Playwright tests in total (9 new, the existing ones adapted to the new controls). This entry replaces the description of the controls above (large buttons, two-column text lists) and "visible after reload":
+  - one row per entry: native checkbox with a large label, quantity as "2×" before the name, category and dm link subordinate, remove as an icon button outside the label. While saving, a neutral ring and a text; no tick before the server has confirmed the write
+  - `reopenEntry` and `recentlyBought` in `src/core/` (pure), `reopenEntryInStore` as one locked `update(fn)`, incl. a test with two separate OS processes (reopening while the same product is added)
+  - the timing rules of the refresh are framework-free in `src/web/auto-refresh.ts` (10 Vitest tests with fake timers); `app/_components/auto-refresh.tsx` connects them to `router.refresh()`
+  - Playwright: reopening with the keyboard, refusal if the product is already open, 24-hour limit, an item added through the real MCP server process appearing without a reload and with the focus unchanged, one refresh for a visibility plus a focus event, an open confirmation kept for 25 s of (simulated) time, no success message while the Server Action is held back, 390 × 844 and 360 px without horizontal scrolling, tick area, link and remove button at least 44 px high
+  - found while checking the production build and fixed: with a stopped server, `router.refresh()` replaced the open page with the browser's error page; the page now checks `HEAD /` first and stays as it is
+  - visual check of screenshots of the production build with fictional data (1280 px, 390 px; confirmation, "Erledigt" and favourites open, focus, after ticking). Text contrast calculated from the palette: at least 5.0:1
+
+  The core, store and web-logic tests failed before the implementation; the two tests for the unreachable server failed before that fix. The Playwright tests were written after the code. 10 deliberately broken variants (open duplicate ignored, `boughtAt` kept, bought entries counted as open, 24 h boundary excluded, future purchases shown, pause ignored, two refreshes at once, unreachable server ignored, no second check after the reachability check, no minimum gap) each made at least one Vitest test fail.
+
+  Not checked: other browsers than Chromium, a real phone (the UI listens on 127.0.0.1 only), a screen reader.
+
 Covered through the MCP tools, automated (the manual Claude Code runs additionally covered resolve, add, technical retry, new request, an ambiguous term and persistence across sessions in phase 1, and dm search, saving a favourite, a duplicate alias, resolving and adding it, and persistence across sessions in phase 2):
 
 - `resolve_items`: AC-R1, AC-R3, AC-R5, AC-R6, AC-R7 via MCP; AC-R2 and AC-R4 on the core functions.
 - `add_to_shopping_list`: AC-A1, AC-A2, AC-A8, AC-A9, AC-A10, AC-A12, AC-A15 via MCP; the others on the core functions and the JSON store (AC-A14 storage tests).
 - `get_shopping_list`: AC-L1–L4 via MCP.
 - `get_favorites` / `save_favorite`: AC-F1 and AC-S1–S4 via MCP and on the core functions; also used in the phase 2 Claude Code run.
-- UI: AC-U1–U10 (SPEC §6.7) by Vitest and Playwright as listed above.
+- UI: AC-U1–U15 (SPEC §6.7) by Vitest and Playwright as listed above.
 
 `npm audit` (2026-12-17): 0 findings. Resolved before that:
 
