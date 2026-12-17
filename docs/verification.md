@@ -96,11 +96,11 @@ Covered through the MCP tools, automated (the manual Claude Code runs additional
 - `get_favorites` / `save_favorite`: AC-F1 and AC-S1–S4 via MCP and on the core functions; also used in the phase 2 Claude Code run.
 - UI: AC-U1–U10 (SPEC §6.7) by Vitest and Playwright as listed above.
 
-Known `npm audit` findings (accepted for now):
+`npm audit` (2026-12-17): 0 findings. Resolved before that:
 
-- 5 findings rated *high*, all caused by one advisory: ReDoS in `picomatch` ([GHSA-fc5q-39xc-vjpf](https://github.com/advisories/GHSA-fc5q-39xc-vjpf)), pulled in via `vitest → vite → tinyglobby / fdir`. Affects dev tooling only; the glob patterns come from this project's own config.
-- `npm audit fix` would downgrade Vitest to 3.1.4 (semver-major, older line), so it was not applied. Re-check when Vitest or picomatch publish a fix.
-- Unchanged after adding `proper-lockfile` and `tsx`. Note: `proper-lockfile` 4.1.2 has had no release since 2022; npm also reports that the `postinstall` script of `esbuild` (used by `tsx`) is not approved – `tsx` works without it.
+- `cross-spawn` 7.0.6 → 7.1.2 with `npm audit fix` (lockfile only). One *critical* entry with three advisories on command and argument injection on Windows ([GHSA-ghv9-86vm-4v8m](https://github.com/advisories/GHSA-ghv9-86vm-4v8m), [GHSA-m6qr-m48x-3xhh](https://github.com/advisories/GHSA-m6qr-m48x-3xhh), [GHSA-w3gc-668g-rf8f](https://github.com/advisories/GHSA-w3gc-668g-rf8f)). It comes with `@modelcontextprotocol/sdk`, which uses it only in its stdio *client*; here only the tests use that client, with a fixed command.
+- `picomatch` (ReDoS, [GHSA-fc5q-39xc-vjpf](https://github.com/advisories/GHSA-fc5q-39xc-vjpf), dev tooling only), accepted in November 2026, is no longer reported.
+- Note: `proper-lockfile` 4.1.2 has had no release since 2022; npm also reports that the `postinstall` script of `esbuild` (used by `tsx`) is not approved – `tsx` works without it.
 
 - [x] Vertical slice, automated: resolve, add and list through the real MCP server process (tests above).
 - [x] Manual run in Claude Code on 2026-11-18 (two sessions, demo store): resolve and add, technical retry with `replayed: true`, new request with a new requestId, ambiguous term with a follow-up question and nothing added, list kept across sessions – all passed; deviations from the planned order are documented in [manual-check.md](manual-check.md#phase-1-run).
