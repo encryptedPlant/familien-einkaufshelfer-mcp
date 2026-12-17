@@ -1,6 +1,6 @@
 # SPEC – Familien-Einkaufshelfer (MCP)
 
-Status: **draft for review** · Scope of this document: v1 (phases 1–3)
+Status: **v1, living document** · Scope of this document: v1 (phases 1–3)
 
 ## 1. Purpose
 
@@ -12,7 +12,8 @@ An MCP server that turns structured shopping requests from an AI client (Claude)
 |---|---|
 | **1 – Core (first slice)** | Core logic (matching, product identity, merging, idempotency), JSON storage, MCP tools `resolve_items`, `add_to_shopping_list`, `get_shopping_list`, Vitest unit and storage integration tests. Tooling: TypeScript strict, Zod, Prettier, Vitest. |
 | 2 – Favourites & dm | MCP tools `get_favorites`, `save_favorite`; `.mcp.json` with this server and dm's public MCP server; documented manual run. |
-| 3 – UI | Small Next.js UI (German): favourites (read-only), shopping list, mark as bought, remove; Playwright E2E. ESLint and GitHub Actions CI are added in this or a later phase. |
+| 3 – UI | Small Next.js UI (German): favourites (read-only), shopping list, mark as bought, remove; Playwright E2E. |
+| Later (open) | ESLint and GitHub Actions CI. Not part of phases 1–3; open for a later phase. |
 
 Only phase 1 is specified in full detail. Phases 2–3 are specified as far as they constrain the phase 1 data model.
 

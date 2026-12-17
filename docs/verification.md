@@ -18,7 +18,8 @@ Done and verified:
 - [x] Tooling installed and configured: TypeScript (`strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`), Zod, Prettier, Vitest, MCP TypeScript SDK. `npm run typecheck` and `npm run format:check` pass.
 - [x] Next.js scaffold (phase 3 replaced the placeholder page, see below).
 - [x] Stop hook script checked by calling it directly: exit 0 when green; exit 2 with a readable report for a failing Vitest test, a type error and missing tools; the loop guard releases after 3 blocked stops and reports that explicitly.
-- [x] Stop hook verified in a real Claude Code turn: a deliberately failing Vitest test blocked the end of the turn and the failure report reached Claude; after removing the test the next stop was not blocked (see [Stop hook](#stop-hook)).
+- [x] Stop hook verified in a real Claude Code turn (earlier version: typecheck and Vitest): a deliberately failing Vitest test blocked the end of the turn and the failure report reached Claude; after removing the test the next stop was not blocked (see [Stop hook](#stop-hook)).
+- [x] Agent setup: shared rules in `AGENTS.md` (`CLAUDE.md` imports it and adds the stop hook); skill `spec-driven-change` in `.agents/skills/` with a pointer in `.claude/skills/`. The stop hook also runs the Prettier check and skips silently when nothing changed since the last fully green run; checked by calling the script directly (see [Stop hook](#stop-hook)). Not yet checked in a real Claude Code turn.
 - [x] Core part (a) in `src/core/` (pure, no I/O), covered by 110 Vitest unit tests in `tests/core/`:
   - input validation for `resolve_items` and `add_to_shopping_list` (SPEC §6.1, §6.2), incl. trimming and dm URL normalisation
   - text normalisation (§4.1) and dm URL normalisation (§4.2)
@@ -165,10 +166,42 @@ Done for dm (phase 2): request → dm search → selection → saved favourite �
 
 ## Stop hook
 
-- **Stop hook** (`.claude/hooks/check.mjs`, Node, no shell): runs typecheck and Vitest when the agent tries to finish, independent of the working directory. On failure, or if a check cannot be started, it exits with code 2 and a readable report, so Claude Code sends the agent back to fix the problem. A loop guard lets the turn end after 3 blocked stops in one turn and then shows an explicit "LOOP GUARD … NOT green" message. If no Vitest tests exist, it says so instead of reporting a plain pass.
-  - Verified: direct calls of the script (green, failing test, type error, missing tools, loop guard).
-  - Verified in a real Claude Code turn (Claude desktop app, Windows): with a temporary failing test in `tests/hook-check.test.ts`, the automatically triggered hook blocked the end of the turn and returned the Vitest failure report to Claude ("blocked stop 1 of 3"). After the test was removed, the next stop was not blocked.
-  - Not verified in a real turn: the loop guard (only checked by calling the script directly).
+- **Stop hook** (`.claude/hooks/check.mjs`, Node, no shell): runs typecheck, Vitest and the Prettier check (`prettier --check .`, as `npm run format:check`) when the agent tries to finish, independent of the working directory. On failure, or if a check cannot be started or times out, it exits with code 2 and a readable report, so Claude Code sends the agent back to fix the problem. A loop guard lets the turn end after 3 blocked stops in one turn and then shows an explicit "LOOP GUARD … NOT green" message. If no Vitest tests exist, it says so instead of reporting a plain pass.
+- **Skipping unchanged green states:** after a fully green run the hook stores a fingerprint in `<os tmpdir>/einkaufshelfer-stop-hook/<hash of project root>.green.json` (written atomically via temp file + rename). The fingerprint covers `HEAD`, `git status --porcelain` incl. all untracked files, `git diff HEAD`, the content of untracked, non-ignored files and the Node version. If the next call finds the same fingerprint, it exits 0 without output.
+  - Fail-safe: every git call has a 5 s timeout; if git is missing, the folder is not a repository, a git call fails or times out, or the cache cannot be read, the checks run. A fingerprint is stored only if all checks passed and the tree did not change while they ran; after any failed, unstartable or timed-out check, or a "no test files" warning, the stored fingerprint is deleted. If writing the cache fails, nothing is stored.
+  - Time budget: checks 60 s (typecheck) + 140 s (Vitest) + 50 s (format) plus at most 8 git calls × 5 s = 290 s, inside the 300 s hook timeout in `.claude/settings.json`.
+  - **Limit:** git-ignored files are not part of the fingerprint. Changes only there – e.g. `node_modules` after `npm install` without a lockfile change, `.next/`, local stores in `data/` – do not trigger a new run. Reset the cache after such changes:
+
+    ```bash
+    node .claude/hooks/check.mjs --reset-cache
+    ```
+
+    Deleting the folder `einkaufshelfer-stop-hook` in the OS temp directory has the same effect.
+
+- **Direct calls of the script** (2026-12-07, Windows, Node v26.13.1, `chore/agent-setup` worktree; hook input as JSON on stdin; each failure case reverted afterwards). These calls check the script's logic only; they are **not** evidence of the automatic integration in Claude Code.
+
+  | Case | Result |
+  |---|---|
+  | Cache reset, then full run, all green | exit 0, no output, 25.2 s, cache stored |
+  | Second call, nothing changed | exit 0, no output, **0.38 s** (skipped); third call 0.37 s |
+  | Tracked file changed (`docs/manual-check.md`) | runs again (22.5 s), exit 0; same state again → skipped (0.45 s); change reverted → runs again |
+  | New untracked file | runs again (21.5 s); unchanged → skipped (0.37 s) |
+  | Content of that untracked file changed (status line unchanged: `??`) | runs again (23.7 s) |
+  | Untracked file removed | runs again (22.3 s) |
+  | Only a git-ignored file changed (`.next/…`) | skipped (0.42 s) – the documented limit |
+  | Temporary failing test `tests/hook-check.test.ts` | exit 2, report "FAIL Vitest … blocked stop 1 of 3", **no cache file**; second call runs again, exit 2; test removed → exit 0, cache stored |
+  | Badly formatted `src/verify-format.ts` | exit 2, "FAIL Format (npm run format:check) failed with exit code 1", no cache file; file removed → exit 0 |
+  | Prettier executable removed from `node_modules` (start error) | without reset: skipped (ignored change, see limit); after `--reset-cache`: exit 2, "FAIL Format … could not be started", no cache file; restored → exit 0 |
+  | Not a repository (`GIT_DIR` set to a missing directory) | checks run (22.3 s), exit 0, no cache file; second call runs again (21.8 s) |
+  | git not on `PATH` | checks run (21.4 s), exit 0, no cache file; second call runs again |
+  | Cache directory not writable (a file in its place, via `TMP`/`TEMP`) | exit 0, nothing stored; second call runs again (21.7 s) |
+  | Corrupt cache file (`{ broken`) | checks run (22.6 s), cache rewritten; next call skipped |
+  | Untracked file changed 3 s into a run (after `--reset-cache`) | exit 0, **no cache file** (4 of 4 repetitions) |
+
+  Not checked directly: a check or git call that actually times out (same code path as a failed or missing git; timeout values only changed), a change of the Node version, and the loop guard after this change (its code is unchanged).
+
+- **Automatic integration in Claude Code:** verified only for the earlier version of the hook (typecheck and Vitest, no cache), in a real Claude Code turn (Claude desktop app, Windows): with a temporary failing test in `tests/hook-check.test.ts`, the automatically triggered hook blocked the end of the turn and returned the Vitest failure report to Claude ("blocked stop 1 of 3"). After the test was removed, the next stop was not blocked.
+  - Not yet verified in a real turn: the current version (format check, skipping) and the loop guard.
 
   To re-check the integration:
   1. Create `tests/hook-check.test.ts` containing a failing assertion, e.g. `expect(1 + 1).toBe(3)`.

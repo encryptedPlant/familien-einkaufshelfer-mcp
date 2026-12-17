@@ -95,8 +95,9 @@ Details, test protocols and manual runs with Claude Code: [docs/verification.md]
 This project is also an experiment in agentic development:
 
 - **Spec first:** requirements and acceptance criteria in [`SPEC.md`](SPEC.md); tests are named after them (e.g. `AC-R3: …`).
-- **`CLAUDE.md`:** commands, conventions and pitfalls the agent cannot infer from the code.
-- **Stop hook:** typecheck and Vitest run automatically when the agent tries to finish; a failing check sends it back to fix the problem.
+- **`AGENTS.md`:** architecture rules, commands and conventions for every coding agent, including the checks to run before handing work over. `CLAUDE.md` imports it and adds only the Claude Code stop hook.
+- **Skill `spec-driven-change`:** the order of work for behaviour changes (SPEC first, failing tests, mutation check, docs, commit proposal) in `.agents/skills/`; `.claude/skills/` only points to it.
+- **Stop hook (Claude Code):** typecheck, Vitest and the Prettier check run automatically when the agent tries to finish; a failing check sends it back to fix the problem. If nothing changed since the last fully green run, the hook skips.
 - **Human review:** every change is reviewed against the spec before it is committed.
 
 ## Status & next steps
