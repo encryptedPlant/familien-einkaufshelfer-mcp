@@ -127,12 +127,22 @@ export function boughtTimeLabel(
   }).format(new Date(boughtAt));
   const bought = day.format(new Date(boughtAt));
   if (bought === day.format(new Date(now))) return `heute, ${time}`;
-  const yesterday = new Date(Date.parse(now) - 24 * 60 * 60 * 1000);
-  if (bought === day.format(yesterday)) return `gestern, ${time}`;
+  if (bought === dayBefore(day.format(new Date(now))))
+    return `gestern, ${time}`;
   const date = new Intl.DateTimeFormat("de-DE", {
     ...zone,
     day: "numeric",
     month: "numeric",
   }).format(new Date(boughtAt));
   return `${date}, ${time}`;
+}
+
+/**
+ * The calendar day before a "YYYY-MM-DD" date. Counted on the date, not as 24
+ * hours: days with a daylight-saving change have 23 or 25 hours.
+ */
+function dayBefore(date: string): string {
+  const day = new Date(`${date}T00:00:00.000Z`);
+  day.setUTCDate(day.getUTCDate() - 1);
+  return day.toISOString().slice(0, 10);
 }

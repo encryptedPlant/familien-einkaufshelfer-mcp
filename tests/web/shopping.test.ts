@@ -328,6 +328,25 @@ describe("done section and reopen (SPEC §6.7, AC-U11–AC-U14)", () => {
     );
   });
 
+  test("AC-U14: yesterday is the previous calendar day, also after the change to daylight-saving time", () => {
+    // 30 March 2026, 00:30 in Berlin; 29 March had only 23 hours.
+    const now = "2026-03-29T22:30:00.000Z";
+    expect(
+      boughtTimeLabel("2026-03-29T10:00:00.000Z", now, "Europe/Berlin"),
+    ).toBe("gestern, 12:00");
+    expect(
+      boughtTimeLabel("2026-03-28T22:45:00.000Z", now, "Europe/Berlin"),
+    ).toBe("28.3., 23:45");
+    // First day of a month and of a year.
+    expect(
+      boughtTimeLabel(
+        "2025-12-31T20:00:00.000Z",
+        "2026-01-01T09:00:00.000Z",
+        "Europe/Berlin",
+      ),
+    ).toBe("gestern, 21:00");
+  });
+
   test("quantity prefix: 2× and 12×", () => {
     expect(quantityPrefix(2)).toBe("2×");
     expect(quantityPrefix(12)).toBe("12×");
