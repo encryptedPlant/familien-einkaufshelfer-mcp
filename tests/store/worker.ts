@@ -40,6 +40,7 @@ export type WorkerCommand =
       readonly type: "reopen";
       readonly storePath: string;
       readonly entryId: string;
+      readonly revision: number;
       readonly waitForGo: boolean;
       readonly options?: JsonFileStoreOptions;
     }
@@ -117,7 +118,11 @@ async function main(): Promise<void> {
       const store = createJsonFileStore(command.storePath, command.options);
       send({ event: "ready" });
       if (command.waitForGo) await waitForLine("go");
-      const result = await reopenEntryInStore(store, command.entryId);
+      const result = await reopenEntryInStore(
+        store,
+        command.entryId,
+        command.revision,
+      );
       send({ event: "done", result });
       return;
     }

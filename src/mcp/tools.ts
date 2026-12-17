@@ -190,7 +190,11 @@ const HANDLERS: Readonly<Record<string, Handler>> = {
     if (!input.ok) return input;
     const state = await store.read();
     if (!state.ok) return state;
-    return { ok: true, value: { entries: openEntries(state.value.list) } };
+    // The revision only serves the UI (SPEC AC-U16, AC-L5).
+    const entries = openEntries(state.value.list).map(
+      ({ revision: _revision, ...entry }) => entry,
+    );
+    return { ok: true, value: { entries } };
   },
 
   async get_favorites(args, { store }) {

@@ -176,7 +176,9 @@ test("AC-U6: an entry removed in the meantime is not reported as bought; nothing
   await expect(entry).toBeVisible();
 
   // Another process removes the entry after the page was loaded.
-  expect((await removeEntryFromStore(e2eStore(), WIPES_ENTRY)).ok).toBe(true);
+  expect((await removeEntryFromStore(e2eStore(), WIPES_ENTRY, 0)).ok).toBe(
+    true,
+  );
   const afterBackground = await readStore();
 
   await entry
@@ -203,7 +205,7 @@ test("AC-U6: an entry bought in the meantime is not removed and stays stored as 
   // Another process marks it as bought while the confirmation is open.
   const boughtAt = "2026-02-02T09:30:00.000Z";
   expect(
-    (await markEntryBoughtInStore(e2eStore(), SOAP_ENTRY, boughtAt)).ok,
+    (await markEntryBoughtInStore(e2eStore(), SOAP_ENTRY, 0, boughtAt)).ok,
   ).toBe(true);
   const afterBackground = await readStore();
 

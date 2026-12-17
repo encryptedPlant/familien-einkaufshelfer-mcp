@@ -73,6 +73,7 @@ const listEntry = z
     status: z.enum(["open", "bought"]),
     addedAt: timestamp,
     boughtAt: timestamp.optional(),
+    revision: z.int().min(1).optional(), // missing = 0 (SPEC A13)
   })
   .refine((e) => (e.status === "bought") === (e.boughtAt !== undefined), {
     message: "boughtAt must be set exactly when status is bought",

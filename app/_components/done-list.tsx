@@ -16,16 +16,23 @@ import type { DoneView } from "../../src/web/shopping";
 import { reopenEntryAction } from "../actions";
 import { usePauseAutoRefresh } from "./auto-refresh";
 import { ChevronIcon } from "./icons";
+import { useListBoard, useMessageOutlivesRow } from "./list-board";
 import { useListStatus } from "./list-status";
 import { LIST_HEADING_ID } from "./shopping-list";
 
-export function DoneList({ done }: { done: readonly DoneView[] }) {
+export function DoneList() {
+  const { done } = useListBoard();
   const { setStatus } = useListStatus();
 
   function settled(message: string) {
     setStatus(message);
     // The entry moves to the open list; follow it there.
     document.getElementById(LIST_HEADING_ID)?.focus();
+  }
+
+  function goneWithMessage(message: string, hadFocus: boolean) {
+    setStatus(message);
+    if (hadFocus) document.getElementById(LIST_HEADING_ID)?.focus();
   }
 
   return (
@@ -48,7 +55,12 @@ export function DoneList({ done }: { done: readonly DoneView[] }) {
           ) : (
             <ul className="done-entries">
               {done.map((entry) => (
-                <DoneEntry key={entry.id} entry={entry} onSettled={settled} />
+                <DoneEntry
+                  key={entry.id}
+                  entry={entry}
+                  onSettled={settled}
+                  onGone={goneWithMessage}
+                />
               ))}
             </ul>
           )}
@@ -61,10 +73,14 @@ export function DoneList({ done }: { done: readonly DoneView[] }) {
 function DoneEntry({
   entry,
   onSettled,
+  onGone,
 }: {
   entry: DoneView;
   onSettled: (message: string) => void;
+  onGone: (message: string, hadFocus: boolean) => void;
 }) {
+  const { hold, release } = useListBoard();
+  const { row, message: changedMessage } = useMessageOutlivesRow(onGone);
   const nameId = useId();
   const [, startTransition] = useTransition();
   const [busy, setBusy] = useState(false);
@@ -86,16 +102,19 @@ function DoneEntry({
   function reopen() {
     if (inFlight.current) return;
     inFlight.current = true;
+    hold(entry.id, "done");
     setBusy(true);
     setError(null);
+    changedMessage.current = null;
     startTransition(async () => {
       let outcome: ChangeOutcome | "network";
       try {
-        outcome = await reopenEntryAction(entry.id);
+        outcome = await reopenEntryAction(entry.id, entry.revision);
       } catch {
         outcome = "network";
       }
       const message = changeMessage("reopen", outcome, entry.name);
+      release(entry.id);
       if (settles(outcome)) {
         setLeft(true);
         onSettled(message);
@@ -104,11 +123,13 @@ function DoneEntry({
       inFlight.current = false;
       setBusy(false);
       setError(message);
+      changedMessage.current = outcome === "changed" ? message : null;
     });
   }
 
   return (
     <li
+      ref={row}
       className="done-entry"
       aria-labelledby={nameId}
       aria-busy={busy || undefined}
