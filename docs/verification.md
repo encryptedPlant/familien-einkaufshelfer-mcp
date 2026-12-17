@@ -13,7 +13,7 @@ Phase 3: the first usable shopping UI (Next.js, German) on the shared store – 
 
 Processed request records are retained for 30 days and at most 500 (SPEC §4.5); older ones are removed with the next successful new request.
 
-The UI was redesigned for phones first (December 2026), with reopening of recent purchases and automatic refresh (SPEC §6.7, AC-U11–AC-U15).
+The UI was redesigned for phones first (December 2026), with reopening of recent purchases and automatic refresh (SPEC §6.7, AC-U11–AC-U15). Actions on an outdated view are refused and entries stay in place while the user works on them (AC-U16, AC-U17).
 
 Done and verified:
 
@@ -103,13 +103,28 @@ Done and verified:
 
   Not checked: other browsers than Chromium, a real phone (the UI listens on 127.0.0.1 only), a screen reader.
 
+- [x] Outdated actions and late refreshes (SPEC §6.7, AC-U14, AC-U16, AC-U17, AC-L5, A13), checked on 2026-12-17; 53 further Vitest tests (506 in total) and 8 further Playwright tests (30 in total). The defects were found in a code review and reproduced on the committed state before the change:
+  - an entry that was ticked off and put back was identical to before. A removal confirmation still open in another tab deleted it; a delayed tick marked it as bought again
+  - a refresh that was already running when the user opened the confirmation removed the confirmation without a message, and the focus was lost. Nothing was written
+  - on 30 March 2026 between 00:00 and 01:00 (Europe/Berlin) a purchase from the day before was not labelled "gestern", because yesterday was computed as 24 hours ago
+
+  Changed: optional `revision` on the stored entry, raised on every reopening and checked inside the same locked `update(fn)` for bought, remove and reopen (`ENTRY_CHANGED`); the rules for held rows are pure functions in `src/web/held-entries.ts`, connected in `app/_components/list-board.tsx`; "yesterday" is the previous calendar day. `get_shopping_list` does not return the revision.
+
+  Tests: 43 of the 53 Vitest tests failed before the implementation; the other 10 are guards that also held before (e.g. a purchase older than 24 hours can be reopened, a file without a revision is accepted). 6 of the 8 Playwright tests were run against the old code and failed, 5 on the missing behaviour and 1 already in its setup, because the old store refuses the new field; the 2 tests for reopening from an old view were written after the code. The 8 tests passed 5 times in a row. 4 existing exact comparisons in Vitest and 1 in Playwright were extended by the new field, and existing calls pass revision 0; no check was removed.
+
+  13 deliberately broken variants, all caught: revision not checked for bought/remove, or for reopen; revision not raised from 1 to 2; revision checked before the status; a missing revision argument read as 0; the check on a separate read outside the lock; revision returned by `get_shopping_list`; yesterday as 24 hours ago (Vitest); no hold when the confirmation opens; a held entry also shown in the other section; confirmation left open after `ENTRY_CHANGED`; message lost together with the row; cancelling without noticing that the entry is gone (Playwright). All were reverted (checksums compared).
+
+  Compatibility, tried with the code before this change: it reads and updates a store without `revision`; with a reopened entry it answers `STORAGE_CORRUPT` and leaves the file unchanged (A13).
+
+  The phone screenshot in the README showed the loading state and was replaced.
+
 Covered through the MCP tools, automated (the manual Claude Code runs additionally covered resolve, add, technical retry, new request, an ambiguous term and persistence across sessions in phase 1, and dm search, saving a favourite, a duplicate alias, resolving and adding it, and persistence across sessions in phase 2):
 
 - `resolve_items`: AC-R1, AC-R3, AC-R5, AC-R6, AC-R7 via MCP; AC-R2 and AC-R4 on the core functions.
 - `add_to_shopping_list`: AC-A1, AC-A2, AC-A8, AC-A9, AC-A10, AC-A12, AC-A15 via MCP; the others on the core functions and the JSON store (AC-A14 storage tests).
-- `get_shopping_list`: AC-L1–L4 via MCP.
+- `get_shopping_list`: AC-L1–L4 via MCP; AC-L5 on the tool handler.
 - `get_favorites` / `save_favorite`: AC-F1 and AC-S1–S4 via MCP and on the core functions; also used in the phase 2 Claude Code run.
-- UI: AC-U1–U15 (SPEC §6.7) by Vitest and Playwright as listed above.
+- UI: AC-U1–U17 (SPEC §6.7) by Vitest and Playwright as listed above.
 
 `npm audit` (2026-12-17): 0 findings. Resolved before that:
 
