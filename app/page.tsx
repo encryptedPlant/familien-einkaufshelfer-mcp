@@ -5,7 +5,10 @@
 import { connection } from "next/server";
 import { loadShoppingData } from "../src/web/shopping";
 import { uiStore } from "../src/web/store";
+import { AutoRefreshProvider } from "./_components/auto-refresh";
+import { DoneList } from "./_components/done-list";
 import { Favorites } from "./_components/favorites";
+import { ListStatusProvider } from "./_components/list-status";
 import { LoadError } from "./_components/load-error";
 import { ShoppingList } from "./_components/shopping-list";
 
@@ -15,22 +18,35 @@ export default async function ShoppingPage() {
   // Render at request time only; the build never reads the store.
   await connection();
   const resolved = uiStore();
-  const data = await loadShoppingData(resolved.ok ? resolved.store : undefined);
+  const data = await loadShoppingData(
+    resolved.ok ? resolved.store : undefined,
+    new Date().toISOString(),
+  );
 
   return (
     <main className="page">
       <header className="page-head">
         <p className="eyebrow">Familien-Einkaufshelfer</p>
         <h1>Unsere Einkaufsliste</h1>
+        <p className="page-hint">
+          Mengen sind Verkaufspackungen: 2× heißt zwei Packungen.
+        </p>
       </header>
-      {data.status === "error" ? (
-        <LoadError reason={data.reason} />
-      ) : (
-        <div className="layout">
-          <ShoppingList entries={data.entries} missing={data.missing} />
-          <Favorites favorites={data.favorites} />
-        </div>
-      )}
+      <AutoRefreshProvider>
+        {data.status === "error" ? (
+          <LoadError reason={data.reason} />
+        ) : (
+          <ListStatusProvider>
+            <div className="layout">
+              <ShoppingList entries={data.entries} missing={data.missing} />
+              <div className="aside">
+                <DoneList done={data.done} />
+                <Favorites favorites={data.favorites} />
+              </div>
+            </div>
+          </ListStatusProvider>
+        )}
+      </AutoRefreshProvider>
     </main>
   );
 }

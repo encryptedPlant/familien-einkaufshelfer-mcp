@@ -1,6 +1,8 @@
-// Saved favourites, read-only (SPEC AC-U4).
+// Saved favourites, read-only (SPEC AC-U4): compact and collapsed by default,
+// so the open list stays the main content. Aliases appear as quiet chips.
 
 import type { FavoriteView } from "../../src/web/shopping";
+import { ChevronIcon } from "./icons";
 
 export function Favorites({
   favorites,
@@ -8,37 +10,48 @@ export function Favorites({
   favorites: readonly FavoriteView[];
 }) {
   return (
-    <section className="panel panel-favorites" aria-labelledby="fav-heading">
-      <div className="panel-head">
-        <h2 id="fav-heading">Gespeicherte Favoriten</h2>
-        <span className="count">{favorites.length}</span>
-      </div>
-      <p className="hint">
-        Produkte, die Claude über ihren Namen oder ein Stichwort wiederfindet.
-      </p>
-      {favorites.length === 0 ? (
-        <div className="empty">
-          <p>Noch keine Favoriten gespeichert.</p>
-        </div>
-      ) : (
-        <ul className="favorites">
-          {favorites.map((favorite) => (
-            <li key={favorite.id} className="favorite">
-              <p className="favorite-name">{favorite.name}</p>
-              <p className="favorite-meta">
-                <span className="visually-hidden">Kategorie: </span>
-                {favorite.category}
+    <section className="fold" aria-labelledby="fav-heading">
+      <details>
+        <summary>
+          <h2 id="fav-heading">Favoriten</h2>
+          <span className="fold-count">{favorites.length}</span>
+          <ChevronIcon />
+        </summary>
+        <div className="fold-body">
+          {favorites.length === 0 ? (
+            <p className="fold-empty">Noch keine Favoriten gespeichert.</p>
+          ) : (
+            <>
+              <p className="fold-hint">
+                Claude findet sie über Namen oder Stichwort.
               </p>
-              {favorite.aliases.length > 0 && (
-                <p className="favorite-aliases">
-                  <span className="label">Stichworte:</span>{" "}
-                  {favorite.aliases.join(" · ")}
-                </p>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
+              <ul className="favorites">
+                {favorites.map((favorite) => (
+                  <li key={favorite.id} className="favorite">
+                    <p className="favorite-line">
+                      <span className="favorite-name">{favorite.name}</span>
+                      <span className="favorite-category">
+                        <span className="visually-hidden">Kategorie: </span>
+                        {favorite.category}
+                      </span>
+                    </p>
+                    {favorite.aliases.length > 0 && (
+                      <p className="chips">
+                        <span className="visually-hidden">Stichworte: </span>
+                        {favorite.aliases.map((alias) => (
+                          <span key={alias} className="chip">
+                            {alias}
+                          </span>
+                        ))}
+                      </p>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+        </div>
+      </details>
     </section>
   );
 }

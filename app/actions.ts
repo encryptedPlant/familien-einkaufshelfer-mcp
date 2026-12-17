@@ -7,7 +7,7 @@
 import { refresh } from "next/cache";
 import type { ChangeOutcome } from "../src/web/messages";
 import { refreshesList } from "../src/web/messages";
-import { markBought, remove } from "../src/web/shopping";
+import { markBought, remove, reopen } from "../src/web/shopping";
 import { uiStore } from "../src/web/store";
 
 function store() {
@@ -29,6 +29,15 @@ export async function removeEntryAction(
   entryId: unknown,
 ): Promise<ChangeOutcome> {
   const outcome = await remove(store(), entryId);
+  if (refreshesList(outcome)) refresh();
+  return outcome;
+}
+
+/** Puts a bought entry back on the open list (refused if already open). */
+export async function reopenEntryAction(
+  entryId: unknown,
+): Promise<ChangeOutcome> {
+  const outcome = await reopen(store(), entryId);
   if (refreshesList(outcome)) refresh();
   return outcome;
 }

@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 import {
   markEntryBoughtInStore,
   removeEntryFromStore,
@@ -13,8 +13,15 @@ import {
 import { connectMcp } from "./support/mcp";
 import { e2eStore, prepareStore, readStore } from "./support/store";
 
-const openList = (page: import("@playwright/test").Page) =>
+const openList = (page: Page) =>
   page.getByRole("region", { name: "Noch zu kaufen" }).getByRole("list");
+
+const section = (page: Page, name: "Erledigt" | "Favoriten") =>
+  page.getByRole("region", { name });
+
+/** Opens a collapsed section ("Erledigt", "Favoriten"). */
+const unfold = (page: Page, name: "Erledigt" | "Favoriten") =>
+  section(page, name).locator("summary").click();
 
 test("A: an item added through the MCP server appears after reload and can be marked as bought", async ({
   page,
@@ -60,12 +67,12 @@ test("A: an item added through the MCP server appears after reload and can be ma
   await page.reload();
   const entry = openList(page).getByRole("listitem", { name: product });
   await expect(entry).toBeVisible();
-  await expect(entry).toContainText("3 Packungen");
+  await expect(entry).toContainText("3×");
   await expect(entry).toContainText("Körperpflege");
   await expect(openList(page).getByRole("listitem")).toHaveCount(3);
 
   await entry
-    .getByRole("button", { name: `${product} als gekauft markieren` })
+    .getByRole("checkbox", { name: `${product}, 3 Packungen, gekauft` })
     .click();
   await expect(
     page.getByRole("status").filter({ hasText: product }),
@@ -82,8 +89,13 @@ test("A: an item added through the MCP server appears after reload and can be ma
   expect(saved.list.filter((e) => e.status === "open")).toHaveLength(2);
   expect(saved.favorites).toEqual(FAVORITES);
 
+  // Not on the open list any more, also after a reload; listed as done.
   await page.reload();
-  await expect(page.getByText(product)).toHaveCount(0);
+  await expect(openList(page).getByText(product)).toHaveCount(0);
+  await unfold(page, "Erledigt");
+  await expect(
+    section(page, "Erledigt").getByRole("listitem", { name: product }),
+  ).toContainText("gekauft heute");
 });
 
 test("B: removing needs an inline confirmation; cancel keeps the entry, confirm deletes only it", async ({
@@ -95,7 +107,10 @@ test("B: removing needs an inline confirmation; cancel keeps the entry, confirm 
 
   await page.goto("/");
   const entry = openList(page).getByRole("listitem", { name });
-  await expect(entry).toContainText("2 Packungen");
+  await expect(entry).toContainText("2×");
+  await expect(
+    entry.getByRole("checkbox", { name: `${name}, 2 Packungen, gekauft` }),
+  ).toBeVisible();
   await expect(
     entry.getByRole("link", { name: /Produktseite bei dm/ }),
   ).toHaveAttribute(
@@ -138,10 +153,9 @@ test("B: removing needs an inline confirmation; cancel keeps the entry, confirm 
     openList(page).getByRole("listitem", { name: "Spülmittel Zitrone" }),
   ).toBeVisible();
   // The favourite of the same name is still listed.
+  await unfold(page, "Favoriten");
   await expect(
-    page
-      .getByRole("region", { name: "Gespeicherte Favoriten" })
-      .getByText(name),
+    section(page, "Favoriten").getByText(name, { exact: true }),
   ).toBeVisible();
 
   // Only this entry is gone; other entries, favourites and processed
@@ -166,7 +180,7 @@ test("AC-U6: an entry removed in the meantime is not reported as bought; nothing
   const afterBackground = await readStore();
 
   await entry
-    .getByRole("button", { name: `${name} als gekauft markieren` })
+    .getByRole("checkbox", { name: `${name}, 2 Packungen, gekauft` })
     .click();
   const status = page.getByRole("status").filter({ hasText: name });
   await expect(status).toContainText("stand nicht mehr auf der Liste");

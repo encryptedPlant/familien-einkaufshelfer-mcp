@@ -23,10 +23,20 @@ test("start page shows the shopping list and the favourites as separate areas", 
   ).toBeVisible();
   const list = page.getByRole("region", { name: "Noch zu kaufen" });
   await expect(list).toContainText("Die Einkaufsliste ist leer.");
-  await expect(list).toContainText("Verkaufspackungen");
-  await expect(
-    page.getByRole("region", { name: "Gespeicherte Favoriten" }),
-  ).toContainText("Noch keine Favoriten gespeichert.");
+  // The one explanation left on the page: quantities are sales packs.
+  await expect(page.locator("header.page-head")).toContainText(
+    "Verkaufspackungen",
+  );
+  // Done items and favourites are collapsed and open on demand.
+  for (const [name, text] of [
+    ["Erledigt", "In den letzten 24 Stunden wurde nichts abgehakt."],
+    ["Favoriten", "Noch keine Favoriten gespeichert."],
+  ] as const) {
+    const section = page.getByRole("region", { name });
+    await expect(section.getByText(text)).toBeHidden();
+    await section.locator("summary").click();
+    await expect(section.getByText(text)).toBeVisible();
+  }
 });
 
 test("a missing store file reads as 'nothing saved yet', not as an error", async ({
@@ -93,16 +103,24 @@ test("narrow phone width: long names wrap, no horizontal scrolling, buttons stay
   await page.setViewportSize({ width: 360, height: 740 });
   await page.goto("/");
   const entry = page.getByRole("listitem", { name: long });
-  await expect(entry).toContainText("12 Packungen");
+  await expect(entry).toContainText("12×");
   const overflow = await page.evaluate(
     () =>
       document.documentElement.scrollWidth -
       document.documentElement.clientWidth,
   );
   expect(overflow).toBeLessThanOrEqual(0);
-  for (const name of [`${long} als gekauft markieren`, `${long} entfernen`]) {
-    const box = await entry.getByRole("button", { name }).boundingBox();
+  // The label around the checkbox is the tick area.
+  await expect(
+    entry.getByRole("checkbox", { name: `${long}, 12 Packungen, gekauft` }),
+  ).toBeVisible();
+  for (const target of [
+    entry.locator("label"),
+    entry.getByRole("button", { name: `${long} entfernen` }),
+  ]) {
+    const box = await target.boundingBox();
     expect(box?.height).toBeGreaterThanOrEqual(44);
+    expect(box?.width).toBeGreaterThanOrEqual(44);
     expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(360);
   }
 });

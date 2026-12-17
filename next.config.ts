@@ -1,8 +1,7 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  // Project rules for agents live in CLAUDE.md; keep `next dev` from
-  // generating a separate AGENTS.md.
+  // AGENTS.md is maintained by hand; keep `next dev` from changing it.
   agentRules: false,
 };
 

@@ -3,15 +3,16 @@
 
 import { existsSync } from "node:fs";
 import type { ErrorCode, Result } from "../core/errors";
-import { openEntries } from "../core/shopping-list";
+import { openEntries, recentlyBought } from "../core/shopping-list";
 import type { Favorite, ListEntry } from "../core/types";
 import { validateEntryId } from "../core/validation";
 import {
   markEntryBoughtInStore,
   removeEntryFromStore,
+  reopenEntryInStore,
 } from "../store/operations";
 import type { Store } from "../store/store";
-import type { ChangeOutcome } from "./messages";
+import { boughtTimeLabel, type ChangeOutcome } from "./messages";
 
 /** What the page shows of an open entry (only fields the UI renders). */
 export type EntryView = {
@@ -20,6 +21,16 @@ export type EntryView = {
   readonly quantity: number;
   readonly category?: string;
   readonly dmUrl?: string;
+};
+
+/** A recent purchase under "Erledigt". */
+export type DoneView = {
+  readonly id: string;
+  readonly name: string;
+  readonly quantity: number;
+  readonly boughtAt: string;
+  /** "heute, 14:20" – formatted on the server, so client and server agree. */
+  readonly boughtLabel: string;
 };
 
 export type FavoriteView = {
@@ -36,6 +47,8 @@ export type ShoppingData =
       readonly missing: boolean;
       readonly entries: readonly EntryView[];
       readonly favorites: readonly FavoriteView[];
+      /** Bought in the last 24 hours, newest first (SPEC §6.7). */
+      readonly done: readonly DoneView[];
     }
   | {
       readonly status: "error";
@@ -48,6 +61,7 @@ export type ShoppingData =
  */
 export async function loadShoppingData(
   store: Store | undefined,
+  now: string,
 ): Promise<ShoppingData> {
   if (store === undefined) return { status: "error", reason: "setup" };
   const missing = !existsSync(store.path);
@@ -66,6 +80,7 @@ export async function loadShoppingData(
     favorites: [...result.value.favorites]
       .sort((a, b) => a.name.localeCompare(b.name, "de"))
       .map(favoriteView),
+    done: recentlyBought(result.value.list, now).map((e) => doneView(e, now)),
   };
 }
 
@@ -92,9 +107,23 @@ export async function remove(
   return outcomeOf(await removeEntryFromStore(store, id.value));
 }
 
+/** Validates the entry id, puts a bought entry back on the list and reports the outcome. */
+export async function reopen(
+  store: Store | undefined,
+  entryId: unknown,
+): Promise<ChangeOutcome> {
+  if (store === undefined) return "setup";
+  const id = validateEntryId(entryId);
+  if (!id.ok) return "invalid";
+  return outcomeOf(await reopenEntryInStore(store, id.value));
+}
+
 const OUTCOME_BY_CODE: Partial<Record<ErrorCode, ChangeOutcome>> = {
   ENTRY_NOT_FOUND: "not-found",
   ENTRY_NOT_OPEN: "not-open",
+  ENTRY_NOT_BOUGHT: "not-bought",
+  PRODUCT_ALREADY_OPEN: "already-open",
+  PRODUCT_IDENTITY_CONFLICT: "identity-conflict",
   STORAGE_CORRUPT: "corrupt",
   VALIDATION_ERROR: "invalid",
 };
@@ -112,6 +141,17 @@ function entryView(entry: ListEntry): EntryView {
     quantity: entry.quantity,
     ...(category !== undefined ? { category } : {}),
     ...(dmUrl !== undefined ? { dmUrl } : {}),
+  };
+}
+
+function doneView(entry: ListEntry, now: string): DoneView {
+  const boughtAt = entry.boughtAt as string;
+  return {
+    id: entry.id,
+    name: entry.product.name,
+    quantity: entry.quantity,
+    boughtAt,
+    boughtLabel: boughtTimeLabel(boughtAt, now),
   };
 }
 

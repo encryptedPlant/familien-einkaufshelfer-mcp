@@ -75,8 +75,8 @@ test("a Server Action POST with a foreign Host is not executed; the same request
   });
   await page.goto("/");
   await page
-    .getByRole("button", {
-      name: "Feuchttücher sensitiv als gekauft markieren",
+    .getByRole("checkbox", {
+      name: "Feuchttücher sensitiv, 2 Packungen, gekauft",
     })
     .click();
   await expect.poll(() => captured !== undefined).toBe(true);

@@ -16,14 +16,36 @@ export type ChangeOutcome =
   /** The UI cannot resolve its store (wrong start-up directory). */
   | "setup"
   /** The request did not carry a valid entry id. */
-  | "invalid";
+  | "invalid"
+  /** Reopen: the entry is already open; nothing changed. */
+  | "not-bought"
+  /** Reopen: the same product is already open as another entry; nothing changed. */
+  | "already-open"
+  /** Reopen: an open entry has contradicting identifiers; nothing changed. */
+  | "identity-conflict";
 
-export type ChangeKind = "bought" | "remove";
+export type ChangeKind = "bought" | "remove" | "reopen";
 
 /** Outcomes after which the displayed list is out of date and was refreshed. */
 export function refreshesList(outcome: ChangeOutcome): boolean {
   return (
-    outcome === "done" || outcome === "not-found" || outcome === "not-open"
+    settles(outcome) ||
+    outcome === "already-open" ||
+    outcome === "identity-conflict"
+  );
+}
+
+/**
+ * Outcomes after which the entry leaves its section (the change happened, or
+ * the entry was already changed elsewhere). Their message is a status for the
+ * whole list. All other outcomes are shown at the entry, which stays.
+ */
+export function settles(outcome: ChangeOutcome | "network"): boolean {
+  return (
+    outcome === "done" ||
+    outcome === "not-found" ||
+    outcome === "not-open" ||
+    outcome === "not-bought"
   );
 }
 
@@ -42,9 +64,19 @@ export function changeMessage(
     case "done":
       return kind === "bought"
         ? `${q} ist als gekauft markiert.`
-        : `${q} wurde von der Liste entfernt.`;
+        : kind === "remove"
+          ? `${q} wurde von der Liste entfernt.`
+          : `${q} steht wieder auf der Liste.`;
     case "not-found":
-      return `${q} stand nicht mehr auf der Liste – der Eintrag wurde inzwischen entfernt. Es wurde nichts geändert; die Liste ist jetzt aktuell.`;
+      return kind === "reopen"
+        ? `${q} gibt es nicht mehr – der Eintrag wurde inzwischen entfernt. Es wurde nichts geändert; die Liste ist jetzt aktuell.`
+        : `${q} stand nicht mehr auf der Liste – der Eintrag wurde inzwischen entfernt. Es wurde nichts geändert; die Liste ist jetzt aktuell.`;
+    case "not-bought":
+      return `${q} stand bereits wieder auf der Liste. Es wurde nichts geändert; die Liste ist jetzt aktuell.`;
+    case "already-open":
+      return `${q} steht bereits als offener Eintrag auf der Liste und wurde deshalb nicht wieder geöffnet. Es wurde nichts geändert.`;
+    case "identity-conflict":
+      return `${q} passt nicht eindeutig zu einem offenen Eintrag (abweichende dm-Artikelnummer) und wurde nicht wieder geöffnet. Es wurde nichts geändert.`;
     case "not-open":
       return kind === "bought"
         ? `${q} war bereits als gekauft markiert. Es wurde nichts geändert; die Liste ist jetzt aktuell.`
@@ -65,4 +97,42 @@ export function changeMessage(
 /** "1 Packung", "2 Packungen": quantities are sales packs (SPEC §3). */
 export function packs(quantity: number): string {
   return quantity === 1 ? "1 Packung" : `${quantity} Packungen`;
+}
+
+/** "2×": the quantity shown before the product name (sales packs). */
+export function quantityPrefix(quantity: number): string {
+  return `${quantity}×`;
+}
+
+/**
+ * When a purchase happened, for "Erledigt": "heute, 14:20" or
+ * "gestern, 21:05" in the given time zone (default: the server's).
+ */
+export function boughtTimeLabel(
+  boughtAt: string,
+  now: string,
+  timeZone?: string,
+): string {
+  const zone = timeZone !== undefined ? { timeZone } : {};
+  const day = new Intl.DateTimeFormat("en-CA", {
+    ...zone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  });
+  const time = new Intl.DateTimeFormat("de-DE", {
+    ...zone,
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(new Date(boughtAt));
+  const bought = day.format(new Date(boughtAt));
+  if (bought === day.format(new Date(now))) return `heute, ${time}`;
+  const yesterday = new Date(Date.parse(now) - 24 * 60 * 60 * 1000);
+  if (bought === day.format(yesterday)) return `gestern, ${time}`;
+  const date = new Intl.DateTimeFormat("de-DE", {
+    ...zone,
+    day: "numeric",
+    month: "numeric",
+  }).format(new Date(boughtAt));
+  return `${date}, ${time}`;
 }
