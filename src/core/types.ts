@@ -26,6 +26,11 @@ export type ListEntry = {
   readonly status: "open" | "bought";
   readonly addedAt: string;
   readonly boughtAt?: string;
+  /**
+   * Raised by 1 on every reopening, never stored as 0 (SPEC §6.7, A13).
+   * Missing means 0; read it through `entryRevision`.
+   */
+  readonly revision?: number;
 };
 
 /** Validated `resolve_items` input (SPEC §6.1); text is trimmed, quantity defaulted. */

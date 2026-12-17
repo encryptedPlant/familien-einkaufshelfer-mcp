@@ -56,7 +56,7 @@ async function saved() {
 
 describe("markEntryBoughtInStore (SPEC §6.7)", () => {
   test("AC-U2: persists status bought and boughtAt in one write; the rest of the store is unchanged", async () => {
-    const result = await markEntryBoughtInStore(store(), ENTRY_OPEN, NOW);
+    const result = await markEntryBoughtInStore(store(), ENTRY_OPEN, 0, NOW);
     expect(result).toMatchObject({
       ok: true,
       value: { id: ENTRY_OPEN, status: "bought", boughtAt: NOW },
@@ -79,7 +79,7 @@ describe("markEntryBoughtInStore (SPEC §6.7)", () => {
     "an entry %s (id %s) → %s; nothing is written",
     async (_, entryId, code) => {
       const before = await readFile(storePath);
-      const result = await markEntryBoughtInStore(store(), entryId, NOW);
+      const result = await markEntryBoughtInStore(store(), entryId, 0, NOW);
       expect(result).toMatchObject({ ok: false, error: { code } });
       expect(writes).toBe(0);
       expect(await readFile(storePath)).toEqual(before);
@@ -92,7 +92,7 @@ describe("markEntryBoughtInStore (SPEC §6.7)", () => {
       rename: () =>
         Promise.reject(Object.assign(new Error("denied"), { code: "EACCES" })),
     });
-    const result = await markEntryBoughtInStore(failing, ENTRY_OPEN, NOW);
+    const result = await markEntryBoughtInStore(failing, ENTRY_OPEN, 0, NOW);
     expect(result).toMatchObject({
       ok: false,
       error: { code: "STORAGE_UNAVAILABLE" },
@@ -102,7 +102,7 @@ describe("markEntryBoughtInStore (SPEC §6.7)", () => {
 
   test("a missing store file → ENTRY_NOT_FOUND and no file is created", async () => {
     await nodeFs.rm(storePath);
-    const result = await markEntryBoughtInStore(store(), ENTRY_OPEN, NOW);
+    const result = await markEntryBoughtInStore(store(), ENTRY_OPEN, 0, NOW);
     expect(result).toMatchObject({
       ok: false,
       error: { code: "ENTRY_NOT_FOUND" },
@@ -115,7 +115,7 @@ describe("markEntryBoughtInStore (SPEC §6.7)", () => {
 
 describe("removeEntryFromStore (SPEC §6.7, A7)", () => {
   test("AC-U3: deletes only this entry in one write; favourites, other entries and processed requests stay", async () => {
-    const result = await removeEntryFromStore(store(), ENTRY_OPEN);
+    const result = await removeEntryFromStore(store(), ENTRY_OPEN, 0);
     expect(result).toMatchObject({ ok: true, value: { id: ENTRY_OPEN } });
     expect(writes).toBe(1);
     const expected = validStore();
@@ -129,7 +129,7 @@ describe("removeEntryFromStore (SPEC §6.7, A7)", () => {
     "an entry %s (id %s) → %s; nothing is written",
     async (_, entryId, code) => {
       const before = await readFile(storePath);
-      const result = await removeEntryFromStore(store(), entryId);
+      const result = await removeEntryFromStore(store(), entryId, 0);
       expect(result).toMatchObject({ ok: false, error: { code } });
       expect(writes).toBe(0);
       expect(await readFile(storePath)).toEqual(before);
@@ -137,8 +137,8 @@ describe("removeEntryFromStore (SPEC §6.7, A7)", () => {
   );
 
   test("removing twice: the second attempt reports ENTRY_NOT_FOUND, not a second success", async () => {
-    expect((await removeEntryFromStore(store(), ENTRY_OPEN)).ok).toBe(true);
-    const second = await removeEntryFromStore(store(), ENTRY_OPEN);
+    expect((await removeEntryFromStore(store(), ENTRY_OPEN, 0)).ok).toBe(true);
+    const second = await removeEntryFromStore(store(), ENTRY_OPEN, 0);
     expect(second).toMatchObject({
       ok: false,
       error: { code: "ENTRY_NOT_FOUND" },
@@ -149,7 +149,7 @@ describe("removeEntryFromStore (SPEC §6.7, A7)", () => {
   test("a corrupt store → STORAGE_CORRUPT and the file is left byte-for-byte unchanged", async () => {
     await writeFile(storePath, "{ not json");
     const before = await readFile(storePath);
-    const result = await removeEntryFromStore(store(), ENTRY_OPEN);
+    const result = await removeEntryFromStore(store(), ENTRY_OPEN, 0);
     expect(result).toMatchObject({
       ok: false,
       error: { code: "STORAGE_CORRUPT" },
@@ -181,17 +181,17 @@ describe("reopenEntryInStore (SPEC §6.7, AC-U11–AC-U13)", () => {
   }
 
   test("AC-U11: persists the reopened entry in one write; the rest of the store is unchanged", async () => {
-    const result = await reopenEntryInStore(store(), ENTRY_BOUGHT);
+    const result = await reopenEntryInStore(store(), ENTRY_BOUGHT, 0);
     const expected = validStore();
     const { boughtAt: _dropped, ...reopened } = expected.list[1]!;
     expect(result).toEqual({
       ok: true,
-      value: { ...reopened, status: "open" },
+      value: { ...reopened, status: "open", revision: 1 },
     });
     expect(writes).toBe(1);
     expect(await saved()).toEqual({
       ...expected,
-      list: [expected.list[0], { ...reopened, status: "open" }],
+      list: [expected.list[0], { ...reopened, status: "open", revision: 1 }],
     });
   });
 
@@ -202,7 +202,7 @@ describe("reopenEntryInStore (SPEC §6.7, AC-U11–AC-U13)", () => {
     "an entry %s (id %s) → %s; nothing is written",
     async (_, entryId, code) => {
       const before = await readFile(storePath);
-      const result = await reopenEntryInStore(store(), entryId);
+      const result = await reopenEntryInStore(store(), entryId, 0);
       expect(result).toMatchObject({ ok: false, error: { code } });
       expect(writes).toBe(0);
       expect(await readFile(storePath)).toEqual(before);
@@ -212,7 +212,7 @@ describe("reopenEntryInStore (SPEC §6.7, AC-U11–AC-U13)", () => {
   test("AC-U13: the same product open as another entry → PRODUCT_ALREADY_OPEN; the file is byte-for-byte unchanged", async () => {
     await writeFile(storePath, JSON.stringify(withOpenTwin(), null, 2));
     const before = await readFile(storePath);
-    const result = await reopenEntryInStore(store(), ENTRY_BOUGHT);
+    const result = await reopenEntryInStore(store(), ENTRY_BOUGHT, 0);
     expect(result).toMatchObject({
       ok: false,
       error: { code: "PRODUCT_ALREADY_OPEN" },
@@ -237,7 +237,7 @@ describe("reopenEntryInStore (SPEC §6.7, AC-U11–AC-U13)", () => {
         return { ok: true, value: decision.value };
       },
     };
-    const result = await reopenEntryInStore(locked, ENTRY_BOUGHT);
+    const result = await reopenEntryInStore(locked, ENTRY_BOUGHT, 0);
     expect(result).toMatchObject({
       ok: false,
       error: { code: "PRODUCT_ALREADY_OPEN" },
@@ -251,7 +251,7 @@ describe("reopenEntryInStore (SPEC §6.7, AC-U11–AC-U13)", () => {
       rename: () =>
         Promise.reject(Object.assign(new Error("denied"), { code: "EACCES" })),
     });
-    const result = await reopenEntryInStore(failing, ENTRY_BOUGHT);
+    const result = await reopenEntryInStore(failing, ENTRY_BOUGHT, 0);
     expect(result).toMatchObject({
       ok: false,
       error: { code: "STORAGE_UNAVAILABLE" },

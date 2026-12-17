@@ -273,6 +273,7 @@ describe("reopening with separate OS processes (SPEC §6.7, AC-U13)", () => {
         type: "reopen",
         storePath,
         entryId: ENTRY_BOUGHT,
+        revision: 0,
         waitForGo: true,
         options: { lockRetryIntervalMs: 10 },
       });

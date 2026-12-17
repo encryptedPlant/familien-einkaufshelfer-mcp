@@ -18,6 +18,7 @@ import {
   type ChangeKind,
   type ChangeOutcome,
   changeMessage,
+  goneMessage,
   packs,
   quantityPrefix,
   settles,
@@ -26,6 +27,7 @@ import type { EntryView } from "../../src/web/shopping";
 import { markBoughtAction, removeEntryAction } from "../actions";
 import { usePauseAutoRefresh } from "./auto-refresh";
 import { TrashIcon } from "./icons";
+import { useListBoard, useMessageOutlivesRow } from "./list-board";
 import { useListStatus } from "./list-status";
 
 export const LIST_HEADING_ID = "list-heading";
@@ -58,13 +60,8 @@ function useNewEntryIds(entries: readonly EntryView[]): ReadonlySet<string> {
   return fresh;
 }
 
-export function ShoppingList({
-  entries,
-  missing,
-}: {
-  entries: readonly EntryView[];
-  missing: boolean;
-}) {
+export function ShoppingList({ missing }: { missing: boolean }) {
+  const { open: entries } = useListBoard();
   const { status, setStatus } = useListStatus();
   const fresh = useNewEntryIds(entries);
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -74,6 +71,11 @@ export function ShoppingList({
     // The entry (and the focused control) disappears; keep keyboard users
     // in the list instead of losing focus to the page start.
     headingRef.current?.focus();
+  }
+
+  function goneWithMessage(message: string, hadFocus: boolean) {
+    setStatus(message);
+    if (hadFocus) headingRef.current?.focus();
   }
 
   return (
@@ -111,6 +113,7 @@ export function ShoppingList({
               entry={entry}
               isNew={fresh.has(entry.id)}
               onSettled={settled}
+              onGone={goneWithMessage}
             />
           ))}
         </ul>
@@ -123,11 +126,15 @@ function Entry({
   entry,
   isNew,
   onSettled,
+  onGone,
 }: {
   entry: EntryView;
   isNew: boolean;
   onSettled: (message: string) => void;
+  onGone: (message: string, hadFocus: boolean) => void;
 }) {
+  const { hold, release, isCurrent } = useListBoard();
+  const { row, message: changedMessage } = useMessageOutlivesRow(onGone);
   const nameId = useId();
   const confirmId = useId();
   const progressId = useId();
@@ -162,19 +169,25 @@ function Entry({
     }
   }, [confirming]);
 
+  function showError(message: string | null, outlivesRow = false) {
+    setError(message);
+    changedMessage.current = outlivesRow ? message : null;
+  }
+
   function run(kind: ChangeKind) {
     // Guard against double activation before the next render.
     if (inFlight.current) return;
     inFlight.current = true;
+    hold(entry.id, "open");
     setBusy(kind);
-    setError(null);
+    showError(null);
     startTransition(async () => {
       let outcome: ChangeOutcome | "network";
       try {
         outcome =
           kind === "bought"
-            ? await markBoughtAction(entry.id)
-            : await removeEntryAction(entry.id);
+            ? await markBoughtAction(entry.id, entry.revision)
+            : await removeEntryAction(entry.id, entry.revision);
       } catch {
         outcome = "network";
       }
@@ -182,19 +195,29 @@ function Entry({
       if (settles(outcome)) {
         // Confirmed by the server; the refreshed list drops this entry.
         setLeft(true);
+        release(entry.id);
         onSettled(message);
         return;
       }
       inFlight.current = false;
       setBusy(null);
-      setError(message);
+      showError(message, outcome === "changed");
+      if (outcome === "changed" && kind === "remove") {
+        // The question was about the old state; ask again for the new one.
+        restoreFocus.current = true;
+        setConfirming(false);
+      }
+      // After any other failed removal the question stays open.
+      if (outcome === "changed" || kind === "bought") release(entry.id);
     });
   }
 
   function cancel() {
-    restoreFocus.current = true;
+    showError(null);
     setConfirming(false);
-    setError(null);
+    release(entry.id);
+    if (isCurrent(entry.id, "open")) restoreFocus.current = true;
+    else onSettled(goneMessage(entry.name));
   }
 
   function onConfirmKeyDown(event: KeyboardEvent<HTMLDivElement>) {
@@ -209,6 +232,7 @@ function Entry({
 
   return (
     <li
+      ref={row}
       className="entry"
       aria-labelledby={nameId}
       aria-busy={isBusy || undefined}
@@ -246,7 +270,8 @@ function Entry({
           aria-disabled={isBusy || confirming || undefined}
           onClick={() => {
             if (isBusy || confirming) return;
-            setError(null);
+            showError(null);
+            hold(entry.id, "open");
             setConfirming(true);
           }}
         >

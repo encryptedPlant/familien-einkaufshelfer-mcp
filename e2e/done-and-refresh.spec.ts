@@ -81,13 +81,13 @@ test("AC-U11: a recent purchase can be put back on the list with the keyboard", 
   await expect(list.getByRole("heading")).toBeFocused();
   await expect(done(page).getByRole("listitem")).toHaveCount(0);
 
-  // Only status and boughtAt changed.
+  // Only status, boughtAt and the revision (SPEC A13) changed.
   expect(await readStore()).toEqual({
     ...initial,
     list: initial.list.map((e) => {
       if (e.id !== BOUGHT_ENTRY) return e;
       const { boughtAt: _boughtAt, ...rest } = e;
-      return { ...rest, status: "open" };
+      return { ...rest, status: "open", revision: 1 };
     }),
   });
 });

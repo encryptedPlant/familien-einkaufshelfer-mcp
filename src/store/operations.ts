@@ -47,10 +47,11 @@ export function addToShoppingListInStore(
 export function markEntryBoughtInStore(
   store: Store,
   entryId: string,
+  revision: number,
   now: string,
 ): Promise<Result<ListEntry>> {
   return store.update((current) => {
-    const outcome = markEntryBought(current, entryId, now);
+    const outcome = markEntryBought(current, entryId, revision, now);
     if (!outcome.ok) return outcome;
     return { ok: true, value: outcome.value.entry, next: outcome.value.store };
   });
@@ -63,9 +64,10 @@ export function markEntryBoughtInStore(
 export function removeEntryFromStore(
   store: Store,
   entryId: string,
+  revision: number,
 ): Promise<Result<ListEntry>> {
   return store.update((current) => {
-    const outcome = removeEntry(current, entryId);
+    const outcome = removeEntry(current, entryId, revision);
     if (!outcome.ok) return outcome;
     return { ok: true, value: outcome.value.entry, next: outcome.value.store };
   });
@@ -74,15 +76,16 @@ export function removeEntryFromStore(
 /**
  * Sets a bought entry back to open inside one `update` (SPEC §6.7). The
  * entry and the open list are read under the lock, so the check for the same
- * product among the open entries sees changes by other processes; a refusal
+ * revision and for the same product among the open entries sees changes by other processes; a refusal
  * writes nothing. Success is only reported after the write has completed.
  */
 export function reopenEntryInStore(
   store: Store,
   entryId: string,
+  revision: number,
 ): Promise<Result<ListEntry>> {
   return store.update((current) => {
-    const outcome = reopenEntry(current, entryId);
+    const outcome = reopenEntry(current, entryId, revision);
     if (!outcome.ok) return outcome;
     return { ok: true, value: outcome.value.entry, next: outcome.value.store };
   });

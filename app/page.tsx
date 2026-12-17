@@ -9,6 +9,7 @@ import { AutoRefreshProvider } from "./_components/auto-refresh";
 import { DoneList } from "./_components/done-list";
 import { Favorites } from "./_components/favorites";
 import { ListStatusProvider } from "./_components/list-status";
+import { ListBoardProvider } from "./_components/list-board";
 import { LoadError } from "./_components/load-error";
 import { ShoppingList } from "./_components/shopping-list";
 
@@ -37,13 +38,15 @@ export default async function ShoppingPage() {
           <LoadError reason={data.reason} />
         ) : (
           <ListStatusProvider>
-            <div className="layout">
-              <ShoppingList entries={data.entries} missing={data.missing} />
-              <div className="aside">
-                <DoneList done={data.done} />
-                <Favorites favorites={data.favorites} />
+            <ListBoardProvider entries={data.entries} done={data.done}>
+              <div className="layout">
+                <ShoppingList missing={data.missing} />
+                <div className="aside">
+                  <DoneList />
+                  <Favorites favorites={data.favorites} />
+                </div>
               </div>
-            </div>
+            </ListBoardProvider>
           </ListStatusProvider>
         )}
       </AutoRefreshProvider>

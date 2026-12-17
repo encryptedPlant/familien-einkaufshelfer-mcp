@@ -13,6 +13,7 @@ export type ErrorCode =
   | "ENTRY_NOT_FOUND"
   | "ENTRY_NOT_OPEN"
   | "ENTRY_NOT_BOUGHT"
+  | "ENTRY_CHANGED"
   | "PRODUCT_ALREADY_OPEN";
 
 export type CoreError = {

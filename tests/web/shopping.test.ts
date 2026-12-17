@@ -47,6 +47,7 @@ describe("loadShoppingData (SPEC AC-U1, AC-U4)", () => {
     expect(data.entries).toEqual([
       {
         id: ENTRY_OPEN,
+        revision: 0,
         name: wetWipes.name,
         quantity: 2,
         category: wetWipes.category,
@@ -119,37 +120,37 @@ describe("loadShoppingData (SPEC AC-U1, AC-U4)", () => {
 
 describe("markBought / remove outcomes (SPEC §6.7)", () => {
   test("AC-U2: bought is persisted and reported as done", async () => {
-    expect(await markBought(store(), ENTRY_OPEN, NOW)).toBe("done");
+    expect(await markBought(store(), ENTRY_OPEN, 0, NOW)).toBe("done");
     const saved = JSON.parse(await readFile(storePath, "utf8"));
     expect(saved.list[0]).toMatchObject({ status: "bought", boughtAt: NOW });
   });
 
   test("AC-U3: remove is persisted and reported as done", async () => {
-    expect(await remove(store(), ENTRY_OPEN)).toBe("done");
+    expect(await remove(store(), ENTRY_OPEN, 0)).toBe("done");
     const saved = JSON.parse(await readFile(storePath, "utf8"));
     expect(saved.list.map((e: { id: string }) => e.id)).toEqual([ENTRY_BOUGHT]);
   });
 
   test("already bought or removed entries are reported as such, never as done", async () => {
-    expect(await markBought(store(), ENTRY_BOUGHT, NOW)).toBe("not-open");
-    expect(await remove(store(), ENTRY_BOUGHT)).toBe("not-open");
-    expect(await markBought(store(), MISSING, NOW)).toBe("not-found");
-    expect(await remove(store(), MISSING)).toBe("not-found");
+    expect(await markBought(store(), ENTRY_BOUGHT, 0, NOW)).toBe("not-open");
+    expect(await remove(store(), ENTRY_BOUGHT, 0)).toBe("not-open");
+    expect(await markBought(store(), MISSING, 0, NOW)).toBe("not-found");
+    expect(await remove(store(), MISSING, 0)).toBe("not-found");
   });
 
   test.each([undefined, "", "Feuchttücher", 1, { id: ENTRY_OPEN }])(
     "an invalid entry id %j is refused and nothing is written",
     async (input) => {
       const before = await readFile(storePath);
-      expect(await markBought(store(), input, NOW)).toBe("invalid");
-      expect(await remove(store(), input)).toBe("invalid");
+      expect(await markBought(store(), input, 0, NOW)).toBe("invalid");
+      expect(await remove(store(), input, 0)).toBe("invalid");
       expect(await readFile(storePath)).toEqual(before);
     },
   );
 
   test("storage errors map to unavailable / corrupt; the store is unchanged", async () => {
     await writeFile(storePath, "{ not json");
-    expect(await remove(store(), ENTRY_OPEN)).toBe("corrupt");
+    expect(await remove(store(), ENTRY_OPEN, 0)).toBe("corrupt");
     expect(await readFile(storePath, "utf8")).toBe("{ not json");
     const failing = createJsonFileStore(storePath, {
       log: () => {},
@@ -158,8 +159,8 @@ describe("markBought / remove outcomes (SPEC §6.7)", () => {
           Promise.reject(Object.assign(new Error("x"), { code: "EIO" })),
       },
     });
-    expect(await markBought(failing, ENTRY_OPEN, NOW)).toBe("unavailable");
-    expect(await markBought(undefined, ENTRY_OPEN, NOW)).toBe("setup");
+    expect(await markBought(failing, ENTRY_OPEN, 0, NOW)).toBe("unavailable");
+    expect(await markBought(undefined, ENTRY_OPEN, 0, NOW)).toBe("setup");
   });
 });
 
@@ -201,6 +202,7 @@ describe("done section and reopen (SPEC §6.7, AC-U11–AC-U14)", () => {
     expect(data.done).toEqual([
       {
         id: ENTRY_BOUGHT,
+        revision: 0,
         name: "Zahnseide mint",
         quantity: 1,
         boughtAt: BOUGHT_AT,
@@ -218,7 +220,7 @@ describe("done section and reopen (SPEC §6.7, AC-U11–AC-U14)", () => {
   });
 
   test("AC-U11: reopen is persisted and reported as done", async () => {
-    expect(await reopen(store(), ENTRY_BOUGHT)).toBe("done");
+    expect(await reopen(store(), ENTRY_BOUGHT, 0)).toBe("done");
     const saved = JSON.parse(await readFile(storePath, "utf8"));
     expect(saved.list[1]).toMatchObject({ id: ENTRY_BOUGHT, status: "open" });
     expect(saved.list[1]).not.toHaveProperty("boughtAt");
@@ -238,15 +240,15 @@ describe("done section and reopen (SPEC §6.7, AC-U11–AC-U14)", () => {
         },
       ],
     });
-    expect(await reopen(store(), ENTRY_OPEN)).toBe("not-bought");
-    expect(await reopen(store(), MISSING)).toBe("not-found");
+    expect(await reopen(store(), ENTRY_OPEN, 0)).toBe("not-bought");
+    expect(await reopen(store(), MISSING, 0)).toBe("not-found");
 
     await writeFile(
       storePath,
       JSON.stringify(twin({ name: "Zahnseide", dmArticleNumber: "100007" })),
     );
     let before = await readFile(storePath);
-    expect(await reopen(store(), ENTRY_BOUGHT)).toBe("already-open");
+    expect(await reopen(store(), ENTRY_BOUGHT, 0)).toBe("already-open");
     expect(await readFile(storePath)).toEqual(before);
 
     const url = "https://www.dm.de/beispiel-zahnseide-mint-p100007.html";
@@ -265,7 +267,7 @@ describe("done section and reopen (SPEC §6.7, AC-U11–AC-U14)", () => {
     };
     await writeFile(storePath, JSON.stringify(conflicting));
     before = await readFile(storePath);
-    expect(await reopen(store(), ENTRY_BOUGHT)).toBe("identity-conflict");
+    expect(await reopen(store(), ENTRY_BOUGHT, 0)).toBe("identity-conflict");
     expect(await readFile(storePath)).toEqual(before);
   });
 
@@ -273,15 +275,15 @@ describe("done section and reopen (SPEC §6.7, AC-U11–AC-U14)", () => {
     "an invalid entry id %j is refused and nothing is written",
     async (input) => {
       const before = await readFile(storePath);
-      expect(await reopen(store(), input)).toBe("invalid");
+      expect(await reopen(store(), input, 0)).toBe("invalid");
       expect(await readFile(storePath)).toEqual(before);
     },
   );
 
   test("storage errors map to unavailable / corrupt / setup", async () => {
     await writeFile(storePath, "{ not json");
-    expect(await reopen(store(), ENTRY_BOUGHT)).toBe("corrupt");
-    expect(await reopen(undefined, ENTRY_BOUGHT)).toBe("setup");
+    expect(await reopen(store(), ENTRY_BOUGHT, 0)).toBe("corrupt");
+    expect(await reopen(undefined, ENTRY_BOUGHT, 0)).toBe("setup");
   });
 
   test("texts: reopen success, refusals say nothing was changed, and which outcomes settle the entry", () => {

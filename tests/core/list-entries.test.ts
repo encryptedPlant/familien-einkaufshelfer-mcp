@@ -46,7 +46,7 @@ function expectError(result: Result<unknown>, code: string) {
 describe("markEntryBought (SPEC §6.7, AC-U2)", () => {
   test("AC-U2: sets status bought and boughtAt; everything else is kept", () => {
     const before = store();
-    const result = markEntryBought(before, ENTRY_OPEN, NOW);
+    const result = markEntryBought(before, ENTRY_OPEN, 0, NOW);
     if (!result.ok) throw new Error(result.error.message);
     const { store: after, entry } = result.value;
 
@@ -63,7 +63,7 @@ describe("markEntryBought (SPEC §6.7, AC-U2)", () => {
 
   test("changes only the entry with that id, not another entry with the same name", () => {
     const before = store();
-    const result = markEntryBought(before, SECOND_OPEN, NOW);
+    const result = markEntryBought(before, SECOND_OPEN, 0, NOW);
     if (!result.ok) throw new Error(result.error.message);
     expect(result.value.store.list[0]).toBe(before.list[0]);
     expect(result.value.store.list[2]).toMatchObject({
@@ -74,18 +74,21 @@ describe("markEntryBought (SPEC §6.7, AC-U2)", () => {
   });
 
   test("an entry that was bought in the meantime → ENTRY_NOT_OPEN, boughtAt is not overwritten", () => {
-    expectError(markEntryBought(store(), ENTRY_BOUGHT, NOW), "ENTRY_NOT_OPEN");
+    expectError(
+      markEntryBought(store(), ENTRY_BOUGHT, 0, NOW),
+      "ENTRY_NOT_OPEN",
+    );
   });
 
   test("an entry that was removed in the meantime → ENTRY_NOT_FOUND", () => {
-    expectError(markEntryBought(store(), MISSING, NOW), "ENTRY_NOT_FOUND");
+    expectError(markEntryBought(store(), MISSING, 0, NOW), "ENTRY_NOT_FOUND");
   });
 });
 
 describe("removeEntry (SPEC §6.7, AC-U3, A7)", () => {
   test("AC-U3: deletes only this entry; favourites, other entries and processed requests are kept", () => {
     const before = store();
-    const result = removeEntry(before, ENTRY_OPEN);
+    const result = removeEntry(before, ENTRY_OPEN, 0);
     if (!result.ok) throw new Error(result.error.message);
     expect(result.value.entry).toBe(before.list[0]);
     expect(result.value.store).toEqual({
@@ -95,11 +98,11 @@ describe("removeEntry (SPEC §6.7, AC-U3, A7)", () => {
   });
 
   test("a bought entry is not removed → ENTRY_NOT_OPEN", () => {
-    expectError(removeEntry(store(), ENTRY_BOUGHT), "ENTRY_NOT_OPEN");
+    expectError(removeEntry(store(), ENTRY_BOUGHT, 0), "ENTRY_NOT_OPEN");
   });
 
   test("an entry that was removed in the meantime → ENTRY_NOT_FOUND", () => {
-    expectError(removeEntry(store(), MISSING), "ENTRY_NOT_FOUND");
+    expectError(removeEntry(store(), MISSING, 0), "ENTRY_NOT_FOUND");
   });
 });
 
@@ -138,7 +141,7 @@ describe("reopenEntry (SPEC §6.7, AC-U11–AC-U13)", () => {
   /** Runs reopenEntry and checks that the frozen input is unchanged. */
   function run(before: StoreFile, entryId: string) {
     const copy = structuredClone(before);
-    const result = reopenEntry(before, entryId);
+    const result = reopenEntry(before, entryId, 0);
     expect(before).toEqual(copy);
     return result;
   }
@@ -150,7 +153,7 @@ describe("reopenEntry (SPEC §6.7, AC-U11–AC-U13)", () => {
     const { store: after, entry } = result.value;
 
     const { boughtAt: _dropped, ...rest } = before.list[1]!;
-    expect(entry).toEqual({ ...rest, status: "open" });
+    expect(entry).toEqual({ ...rest, status: "open", revision: 1 });
     expect(entry).not.toHaveProperty("boughtAt");
     expect(entry).toMatchObject({
       id: ENTRY_BOUGHT,

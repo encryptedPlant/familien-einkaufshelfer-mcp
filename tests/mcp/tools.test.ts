@@ -6,6 +6,7 @@ import { describe, expect, test } from "vitest";
 import { emptyStore } from "../../src/core/store-schema";
 import { callTool, type ToolDeps } from "../../src/mcp/tools";
 import type { Store } from "../../src/store/store";
+import { validStore } from "../fixtures/store";
 
 function deps(store: Partial<Store>, logs: string[]): ToolDeps {
   return {
@@ -46,6 +47,30 @@ describe("callTool dispatch", () => {
       expect(logs).toEqual([]);
     },
   );
+});
+
+describe("get_shopping_list output", () => {
+  test("AC-L5: the internal revision of an entry is not returned; everything else is", async () => {
+    const base = validStore();
+    const result = await callTool(
+      "get_shopping_list",
+      {},
+      deps(
+        {
+          read: async () => ({
+            ok: true,
+            value: {
+              ...base,
+              list: base.list.map((e) => ({ ...e, revision: 3 })),
+            },
+          }),
+        },
+        [],
+      ),
+    );
+    expect(result.structuredContent).toEqual({ entries: [base.list[0]] });
+    expect(JSON.stringify(result)).not.toContain("revision");
+  });
 });
 
 describe("callTool error handling", () => {

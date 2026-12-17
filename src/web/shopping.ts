@@ -3,9 +3,10 @@
 
 import { existsSync } from "node:fs";
 import type { ErrorCode, Result } from "../core/errors";
+import { entryRevision } from "../core/list-entries";
 import { openEntries, recentlyBought } from "../core/shopping-list";
 import type { Favorite, ListEntry } from "../core/types";
-import { validateEntryId } from "../core/validation";
+import { validateEntryId, validateEntryRevision } from "../core/validation";
 import {
   markEntryBoughtInStore,
   removeEntryFromStore,
@@ -17,6 +18,8 @@ import { boughtTimeLabel, type ChangeOutcome } from "./messages";
 /** What the page shows of an open entry (only fields the UI renders). */
 export type EntryView = {
   readonly id: string;
+  /** Sent back with every action on this entry (SPEC AC-U16). */
+  readonly revision: number;
   readonly name: string;
   readonly quantity: number;
   readonly category?: string;
@@ -26,6 +29,8 @@ export type EntryView = {
 /** A recent purchase under "Erledigt". */
 export type DoneView = {
   readonly id: string;
+  /** Sent back with every action on this entry (SPEC AC-U16). */
+  readonly revision: number;
   readonly name: string;
   readonly quantity: number;
   readonly boughtAt: string;
@@ -88,40 +93,52 @@ export async function loadShoppingData(
 export async function markBought(
   store: Store | undefined,
   entryId: unknown,
+  revision: unknown,
   now: string,
 ): Promise<ChangeOutcome> {
   if (store === undefined) return "setup";
   const id = validateEntryId(entryId);
-  if (!id.ok) return "invalid";
-  return outcomeOf(await markEntryBoughtInStore(store, id.value, now));
+  const seen = validateEntryRevision(revision);
+  if (!id.ok || !seen.ok) return "invalid";
+  return outcomeOf(
+    await markEntryBoughtInStore(store, id.value, seen.value, now),
+  );
 }
 
-/** Validates the entry id, removes the entry and reports the outcome. */
+/** Validates entry id and revision, removes the entry and reports the outcome. */
 export async function remove(
   store: Store | undefined,
   entryId: unknown,
+  revision: unknown,
 ): Promise<ChangeOutcome> {
   if (store === undefined) return "setup";
   const id = validateEntryId(entryId);
-  if (!id.ok) return "invalid";
-  return outcomeOf(await removeEntryFromStore(store, id.value));
+  const seen = validateEntryRevision(revision);
+  if (!id.ok || !seen.ok) return "invalid";
+  return outcomeOf(await removeEntryFromStore(store, id.value, seen.value));
 }
 
-/** Validates the entry id, puts a bought entry back on the list and reports the outcome. */
+/**
+ * Validates entry id and revision, puts a bought entry back on the list and
+ * reports the outcome.
+ */
 export async function reopen(
   store: Store | undefined,
   entryId: unknown,
+  revision: unknown,
 ): Promise<ChangeOutcome> {
   if (store === undefined) return "setup";
   const id = validateEntryId(entryId);
-  if (!id.ok) return "invalid";
-  return outcomeOf(await reopenEntryInStore(store, id.value));
+  const seen = validateEntryRevision(revision);
+  if (!id.ok || !seen.ok) return "invalid";
+  return outcomeOf(await reopenEntryInStore(store, id.value, seen.value));
 }
 
 const OUTCOME_BY_CODE: Partial<Record<ErrorCode, ChangeOutcome>> = {
   ENTRY_NOT_FOUND: "not-found",
   ENTRY_NOT_OPEN: "not-open",
   ENTRY_NOT_BOUGHT: "not-bought",
+  ENTRY_CHANGED: "changed",
   PRODUCT_ALREADY_OPEN: "already-open",
   PRODUCT_IDENTITY_CONFLICT: "identity-conflict",
   STORAGE_CORRUPT: "corrupt",
@@ -137,6 +154,7 @@ function entryView(entry: ListEntry): EntryView {
   const { name, category, dmUrl } = entry.product;
   return {
     id: entry.id,
+    revision: entryRevision(entry),
     name,
     quantity: entry.quantity,
     ...(category !== undefined ? { category } : {}),
@@ -148,6 +166,7 @@ function doneView(entry: ListEntry, now: string): DoneView {
   const boughtAt = entry.boughtAt as string;
   return {
     id: entry.id,
+    revision: entryRevision(entry),
     name: entry.product.name,
     quantity: entry.quantity,
     boughtAt,

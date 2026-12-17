@@ -237,6 +237,18 @@ export function validateEntryId(input: unknown): Result<string> {
   return { ok: true, value: parsed.data };
 }
 
+const entryRevisionSchema = z.int().min(0);
+
+/**
+ * Revision of a list entry as the page showed it (untrusted form input).
+ * Required: a missing value is refused and never read as 0 (SPEC AC-U16).
+ */
+export function validateEntryRevision(input: unknown): Result<number> {
+  const parsed = entryRevisionSchema.safeParse(input);
+  if (!parsed.success) return validationError("entry revision", parsed.error);
+  return { ok: true, value: parsed.data };
+}
+
 function validationError(tool: string, error: z.ZodError): Result<never> {
   const issues = error.issues.map((issue) => ({
     path: issue.path.map(String).join("."),

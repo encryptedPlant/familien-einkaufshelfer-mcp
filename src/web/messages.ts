@@ -17,6 +17,8 @@ export type ChangeOutcome =
   | "setup"
   /** The request did not carry a valid entry id. */
   | "invalid"
+  /** The entry was reopened since the page showed it; nothing changed. */
+  | "changed"
   /** Reopen: the entry is already open; nothing changed. */
   | "not-bought"
   /** Reopen: the same product is already open as another entry; nothing changed. */
@@ -30,6 +32,7 @@ export type ChangeKind = "bought" | "remove" | "reopen";
 export function refreshesList(outcome: ChangeOutcome): boolean {
   return (
     settles(outcome) ||
+    outcome === "changed" ||
     outcome === "already-open" ||
     outcome === "identity-conflict"
   );
@@ -71,6 +74,10 @@ export function changeMessage(
       return kind === "reopen"
         ? `${q} gibt es nicht mehr – der Eintrag wurde inzwischen entfernt. Es wurde nichts geändert; die Liste ist jetzt aktuell.`
         : `${q} stand nicht mehr auf der Liste – der Eintrag wurde inzwischen entfernt. Es wurde nichts geändert; die Liste ist jetzt aktuell.`;
+    case "changed":
+      return kind === "reopen"
+        ? `${q} wurde inzwischen wieder auf die Liste gesetzt und erneut abgehakt. Deine Aktion wurde nicht ausgeführt; die Liste ist jetzt aktuell.`
+        : `${q} wurde inzwischen abgehakt und wieder auf die Liste gesetzt. Deine Aktion wurde nicht ausgeführt; die Liste ist jetzt aktuell.`;
     case "not-bought":
       return `${q} stand bereits wieder auf der Liste. Es wurde nichts geändert; die Liste ist jetzt aktuell.`;
     case "already-open":
@@ -97,6 +104,14 @@ export function changeMessage(
 /** "1 Packung", "2 Packungen": quantities are sales packs (SPEC §3). */
 export function packs(quantity: number): string {
   return quantity === 1 ? "1 Packung" : `${quantity} Packungen`;
+}
+
+/**
+ * Shown when a removal is cancelled and the entry has left the list while
+ * its confirmation was open (SPEC AC-U17).
+ */
+export function goneMessage(name: string): string {
+  return `„${name}“ steht inzwischen nicht mehr auf der Liste. Es wurde nichts geändert.`;
 }
 
 /** "2×": the quantity shown before the product name (sales packs). */
