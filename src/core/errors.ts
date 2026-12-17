@@ -11,7 +11,9 @@ export type ErrorCode =
   | "STORAGE_CORRUPT"
   // UI list changes (SPEC §6.7), not returned by MCP tools:
   | "ENTRY_NOT_FOUND"
-  | "ENTRY_NOT_OPEN";
+  | "ENTRY_NOT_OPEN"
+  | "ENTRY_NOT_BOUGHT"
+  | "PRODUCT_ALREADY_OPEN";
 
 export type CoreError = {
   readonly code: ErrorCode;

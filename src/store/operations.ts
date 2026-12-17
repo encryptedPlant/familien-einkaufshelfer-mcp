@@ -3,7 +3,11 @@
 import { addToShoppingList, type AddContext } from "../core/add-to-list";
 import type { Result } from "../core/errors";
 import { saveFavorite, type SaveFavoriteContext } from "../core/favorites";
-import { markEntryBought, removeEntry } from "../core/list-entries";
+import {
+  markEntryBought,
+  removeEntry,
+  reopenEntry,
+} from "../core/list-entries";
 import type {
   AddResult,
   AddToShoppingListInput,
@@ -62,6 +66,23 @@ export function removeEntryFromStore(
 ): Promise<Result<ListEntry>> {
   return store.update((current) => {
     const outcome = removeEntry(current, entryId);
+    if (!outcome.ok) return outcome;
+    return { ok: true, value: outcome.value.entry, next: outcome.value.store };
+  });
+}
+
+/**
+ * Sets a bought entry back to open inside one `update` (SPEC §6.7). The
+ * entry and the open list are read under the lock, so the check for the same
+ * product among the open entries sees changes by other processes; a refusal
+ * writes nothing. Success is only reported after the write has completed.
+ */
+export function reopenEntryInStore(
+  store: Store,
+  entryId: string,
+): Promise<Result<ListEntry>> {
+  return store.update((current) => {
+    const outcome = reopenEntry(current, entryId);
     if (!outcome.ok) return outcome;
     return { ok: true, value: outcome.value.entry, next: outcome.value.store };
   });

@@ -7,7 +7,8 @@
 // shows a success it did not cause. Favourites, other entries and processed
 // requests are kept as they are.
 
-import type { Result } from "./errors";
+import type { CoreError, Result } from "./errors";
+import { findSameProduct, identityOfEntry } from "./identity";
 import type { ListEntry, StoreFile } from "./types";
 
 export type EntryChange = {
@@ -50,22 +51,92 @@ export function removeEntry(
   return { ok: true, value: { store: { ...store, list }, entry } };
 }
 
+/**
+ * Sets a bought entry back to `open` and drops `boughtAt` (SPEC §6.7).
+ * Id, product snapshot, quantity and `addedAt` are kept, and so is its
+ * position in the list. Missing entry → ENTRY_NOT_FOUND; already open →
+ * ENTRY_NOT_BOUGHT. If the same product (SPEC §4.2) is already on the list
+ * as another open entry, the entry is not reopened and nothing is merged:
+ * PRODUCT_ALREADY_OPEN, or PRODUCT_IDENTITY_CONFLICT for contradicting
+ * identifiers.
+ */
+export function reopenEntry(
+  store: StoreFile,
+  entryId: string,
+): Result<EntryChange> {
+  const index = store.list.findIndex((e) => e.id === entryId);
+  const entry = store.list[index];
+  if (entry === undefined) return notFound(entryId);
+  if (entry.status !== "bought") {
+    return {
+      ok: false,
+      error: {
+        code: "ENTRY_NOT_BOUGHT",
+        message: "the list entry is already open",
+        details: { entryId, name: entry.product.name },
+      },
+    };
+  }
+
+  const open = store.list.filter((e) => e.status === "open");
+  const lookup = findSameProduct(
+    identityOfEntry(entry),
+    open.map(identityOfEntry),
+  );
+  if (lookup.kind === "match" || lookup.kind === "conflict") {
+    const openEntryIds =
+      lookup.kind === "match"
+        ? [(open[lookup.index] as ListEntry).id]
+        : lookup.indices.map((i) => (open[i] as ListEntry).id);
+    const identityConflict =
+      lookup.kind === "conflict" && lookup.reason === "article-number-mismatch";
+    return {
+      ok: false,
+      error: {
+        code: identityConflict
+          ? "PRODUCT_IDENTITY_CONFLICT"
+          : "PRODUCT_ALREADY_OPEN",
+        message: identityConflict
+          ? "an open entry has a different dm article number for the same dm URL"
+          : "the same product is already on the open list",
+        details: {
+          entryId,
+          name: entry.product.name,
+          openEntryId: openEntryIds[0],
+          openEntryIds,
+        },
+      },
+    };
+  }
+
+  const { boughtAt: _boughtAt, ...rest } = entry;
+  const reopened: ListEntry = { ...rest, status: "open" };
+  const list = store.list.slice();
+  list[index] = reopened;
+  return { ok: true, value: { store: { ...store, list }, entry: reopened } };
+}
+
+function notFound(entryId: string): {
+  readonly ok: false;
+  readonly error: CoreError;
+} {
+  return {
+    ok: false,
+    error: {
+      code: "ENTRY_NOT_FOUND",
+      message: "the list entry does not exist (any more)",
+      details: { entryId },
+    },
+  };
+}
+
 function findOpenEntry(
   store: StoreFile,
   entryId: string,
 ): Result<{ entry: ListEntry; index: number }> {
   const index = store.list.findIndex((e) => e.id === entryId);
   const entry = store.list[index];
-  if (entry === undefined) {
-    return {
-      ok: false,
-      error: {
-        code: "ENTRY_NOT_FOUND",
-        message: "the list entry does not exist (any more)",
-        details: { entryId },
-      },
-    };
-  }
+  if (entry === undefined) return notFound(entryId);
   if (entry.status !== "open") {
     return {
       ok: false,

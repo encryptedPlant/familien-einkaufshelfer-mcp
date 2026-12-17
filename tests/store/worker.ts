@@ -15,6 +15,7 @@ import {
 } from "../../src/store/json-file-store";
 import {
   addToShoppingListInStore,
+  reopenEntryInStore,
   saveFavoriteInStore,
 } from "../../src/store/operations";
 import { resolveStorePath } from "../../src/store/path";
@@ -33,6 +34,13 @@ export type WorkerCommand =
   | {
       readonly type: "hold-lock";
       readonly storePath: string;
+      readonly options?: JsonFileStoreOptions;
+    }
+  | {
+      readonly type: "reopen";
+      readonly storePath: string;
+      readonly entryId: string;
+      readonly waitForGo: boolean;
       readonly options?: JsonFileStoreOptions;
     }
   | {
@@ -102,6 +110,15 @@ async function main(): Promise<void> {
       const compromised = lock.isCompromised();
       await lock.release();
       send({ event: "released", compromised });
+      return;
+    }
+
+    case "reopen": {
+      const store = createJsonFileStore(command.storePath, command.options);
+      send({ event: "ready" });
+      if (command.waitForGo) await waitForLine("go");
+      const result = await reopenEntryInStore(store, command.entryId);
+      send({ event: "done", result });
       return;
     }
 
