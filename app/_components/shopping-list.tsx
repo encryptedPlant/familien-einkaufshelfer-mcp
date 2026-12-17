@@ -1,8 +1,10 @@
 "use client";
 
-// The open shopping list with "Gekauft" and "Entfernen" per entry.
-// A change is shown as successful only after the Server Action has confirmed
-// the write; the refreshed page data then no longer contains the entry.
+// The open shopping list: one row per entry with a large tick area (native
+// checkbox) and a small remove button. A change is shown as successful only
+// after the Server Action has confirmed the write; until then the row shows
+// a neutral saving state, never a ticked box or a struck-through name. The
+// refreshed page data then no longer contains the entry.
 
 import {
   type KeyboardEvent,
@@ -17,10 +19,44 @@ import {
   type ChangeOutcome,
   changeMessage,
   packs,
-  refreshesList,
+  quantityPrefix,
+  settles,
 } from "../../src/web/messages";
 import type { EntryView } from "../../src/web/shopping";
 import { markBoughtAction, removeEntryAction } from "../actions";
+import { usePauseAutoRefresh } from "./auto-refresh";
+import { TrashIcon } from "./icons";
+import { useListStatus } from "./list-status";
+
+export const LIST_HEADING_ID = "list-heading";
+
+/** How long an entry that appeared while the page was open is highlighted. */
+const HIGHLIGHT_MS = 4_000;
+
+/**
+ * Ids of entries that appeared since the last data, for a short highlight.
+ * Entries of the first load are never new.
+ */
+function useNewEntryIds(entries: readonly EntryView[]): ReadonlySet<string> {
+  const known = useRef<ReadonlySet<string> | null>(null);
+  const [fresh, setFresh] = useState<ReadonlySet<string>>(new Set());
+
+  useEffect(() => {
+    const before = known.current;
+    known.current = new Set(entries.map((entry) => entry.id));
+    if (before === null) return;
+    const added = entries.filter((entry) => !before.has(entry.id));
+    if (added.length > 0) setFresh(new Set(added.map((entry) => entry.id)));
+  }, [entries]);
+
+  useEffect(() => {
+    if (fresh.size === 0) return;
+    const timer = setTimeout(() => setFresh(new Set()), HIGHLIGHT_MS);
+    return () => clearTimeout(timer);
+  }, [fresh]);
+
+  return fresh;
+}
 
 export function ShoppingList({
   entries,
@@ -29,33 +65,30 @@ export function ShoppingList({
   entries: readonly EntryView[];
   missing: boolean;
 }) {
-  const [status, setStatus] = useState("");
+  const { status, setStatus } = useListStatus();
+  const fresh = useNewEntryIds(entries);
   const headingRef = useRef<HTMLHeadingElement>(null);
 
   function settled(message: string) {
     setStatus(message);
-    // The entry (and the focused button) disappears; keep keyboard users
+    // The entry (and the focused control) disappears; keep keyboard users
     // in the list instead of losing focus to the page start.
     headingRef.current?.focus();
   }
 
   return (
-    <section className="panel panel-list" aria-labelledby="list-heading">
-      <div className="panel-head">
-        <h2 id="list-heading" ref={headingRef} tabIndex={-1}>
+    <section className="list-section" aria-labelledby={LIST_HEADING_ID}>
+      <div className="section-head">
+        <h2 id={LIST_HEADING_ID} ref={headingRef} tabIndex={-1}>
           Noch zu kaufen
         </h2>
-        <span className="count">{entries.length} offen</span>
+        <span className="section-count">{entries.length} offen</span>
       </div>
-      <p className="hint">
-        Mengen sind Verkaufspackungen – „2 Packungen“ heißt zwei Packungen
-        kaufen.
-      </p>
       <p role="status" className={status ? "notice" : "notice notice-empty"}>
         {status}
       </p>
       {entries.length === 0 ? (
-        <div className="empty">
+        <div className="sheet empty">
           {missing ? (
             <>
               <p className="empty-title">
@@ -66,14 +99,19 @@ export function ShoppingList({
           ) : (
             <>
               <p className="empty-title">Die Einkaufsliste ist leer.</p>
-              <p>Alles erledigt – es ist nichts mehr offen.</p>
+              <p>Alles erledigt – neue Einkäufe erscheinen hier.</p>
             </>
           )}
         </div>
       ) : (
-        <ul className="entries">
+        <ul className="sheet entries">
           {entries.map((entry) => (
-            <Entry key={entry.id} entry={entry} onSettled={settled} />
+            <Entry
+              key={entry.id}
+              entry={entry}
+              isNew={fresh.has(entry.id)}
+              onSettled={settled}
+            />
           ))}
         </ul>
       )}
@@ -83,21 +121,38 @@ export function ShoppingList({
 
 function Entry({
   entry,
+  isNew,
   onSettled,
 }: {
   entry: EntryView;
+  isNew: boolean;
   onSettled: (message: string) => void;
 }) {
   const nameId = useId();
   const confirmId = useId();
+  const progressId = useId();
   const [, startTransition] = useTransition();
   const [busy, setBusy] = useState<ChangeKind | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
   const inFlight = useRef(false);
+  const [left, setLeft] = useState(false);
   const removeRef = useRef<HTMLButtonElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
   const restoreFocus = useRef(false);
+
+  usePauseAutoRefresh((busy !== null || confirming) && !left);
+
+  // Normally the entry is gone after a settled change. If newer data still
+  // contains it (changed again elsewhere), it must not stay blocked.
+  useEffect(() => {
+    if (!left) return;
+    inFlight.current = false;
+    setLeft(false);
+    setBusy(null);
+    setConfirming(false);
+    // Only new data from the server counts, not `left` itself.
+  }, [entry]);
 
   useEffect(() => {
     if (confirming) cancelRef.current?.focus();
@@ -124,8 +179,9 @@ function Entry({
         outcome = "network";
       }
       const message = changeMessage(kind, outcome, entry.name);
-      if (outcome !== "network" && refreshesList(outcome)) {
+      if (settles(outcome)) {
         // Confirmed by the server; the refreshed list drops this entry.
+        setLeft(true);
         onSettled(message);
         return;
       }
@@ -149,23 +205,56 @@ function Entry({
   }
 
   const isBusy = busy !== null;
+  const hasMeta = entry.category !== undefined || entry.dmUrl !== undefined;
 
   return (
     <li
       className="entry"
       aria-labelledby={nameId}
       aria-busy={isBusy || undefined}
+      data-busy={busy ?? undefined}
+      data-confirming={confirming || undefined}
+      data-new={isNew || undefined}
     >
-      <div className="entry-main">
-        <p className="entry-name" id={nameId}>
-          {entry.name}
-        </p>
-        <p className="entry-qty">
-          <span className="visually-hidden">Menge: </span>
-          {packs(entry.quantity)}
-        </p>
+      <div className="entry-row">
+        <label className="entry-check">
+          <input
+            type="checkbox"
+            className="check"
+            aria-label={`${entry.name}, ${packs(entry.quantity)}, gekauft`}
+            // Never shown as ticked: a confirmed purchase removes the row.
+            checked={false}
+            aria-disabled={isBusy || confirming || undefined}
+            aria-describedby={progressId}
+            onChange={() => {
+              if (isBusy || confirming) return;
+              run("bought");
+            }}
+          />
+          <span className="entry-text">
+            <span className="entry-qty">{quantityPrefix(entry.quantity)}</span>{" "}
+            <span className="entry-name" id={nameId}>
+              {entry.name}
+            </span>
+          </span>
+        </label>
+        <button
+          ref={removeRef}
+          type="button"
+          className="icon-button entry-remove"
+          aria-label={`${entry.name} entfernen`}
+          aria-disabled={isBusy || confirming || undefined}
+          onClick={() => {
+            if (isBusy || confirming) return;
+            setError(null);
+            setConfirming(true);
+          }}
+        >
+          <TrashIcon />
+        </button>
       </div>
-      {(entry.category !== undefined || entry.dmUrl !== undefined) && (
+
+      {hasMeta && (
         <p className="entry-meta">
           {entry.category !== undefined && (
             <span>
@@ -185,7 +274,12 @@ function Entry({
         </p>
       )}
 
-      {confirming ? (
+      <p className="entry-progress" id={progressId} aria-live="polite">
+        {busy === "bought" && "Wird als gekauft gespeichert …"}
+        {busy === "remove" && "Wird entfernt …"}
+      </p>
+
+      {confirming && (
         <div
           className="confirm"
           role="group"
@@ -195,7 +289,7 @@ function Entry({
           <p id={confirmId} className="confirm-text">
             {entry.name} wirklich entfernen?
           </p>
-          <div className="actions">
+          <div className="confirm-actions">
             <button
               type="button"
               className="button button-danger"
@@ -203,7 +297,7 @@ function Entry({
               aria-disabled={isBusy || undefined}
               onClick={() => run("remove")}
             >
-              Bestätigen
+              Entfernen
             </button>
             <button
               ref={cancelRef}
@@ -217,38 +311,8 @@ function Entry({
             </button>
           </div>
         </div>
-      ) : (
-        <div className="actions">
-          <button
-            type="button"
-            className="button button-primary"
-            aria-label={`${entry.name} als gekauft markieren`}
-            aria-disabled={isBusy || undefined}
-            onClick={() => run("bought")}
-          >
-            Gekauft
-          </button>
-          <button
-            ref={removeRef}
-            type="button"
-            className="button button-quiet"
-            aria-label={`${entry.name} entfernen`}
-            aria-disabled={isBusy || undefined}
-            onClick={() => {
-              if (isBusy) return;
-              setError(null);
-              setConfirming(true);
-            }}
-          >
-            Entfernen
-          </button>
-        </div>
       )}
 
-      <p className="entry-progress" aria-live="polite">
-        {busy === "bought" && "Wird als gekauft gespeichert …"}
-        {busy === "remove" && "Wird entfernt …"}
-      </p>
       {error !== null && (
         <p className="entry-error" role="alert">
           {error}
